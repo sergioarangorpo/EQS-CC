@@ -14197,12 +14197,28 @@ function mostrarSelectorPreviosWMCO(){
         return `<option value="${o.id}" data-rate="${rate}">${et}${fmtUSD(o.amount)} @ ${fmtRate(rate)} · ${o.tradeDate||''} · ${o.trader||''}  →  quedaría ${fmtUSD(usdPrev)}</option>`;
       }).join('');
     }
-    return `<tr>
-      <td>${accTxt}</td>
-      <td style="text-align:center;font-weight:700;color:${b.ladoFX==='SELL'?'var(--sell)':'var(--buy)'};">${ladoFXtxt}</td>
-      <td class="num" style="font-weight:700;">${fmtCOP(b.netoCOP)}</td>
-      <td><select id="previoSel_${i}" style="min-width:320px;">${selOpts}</select></td>
-    </tr>`;
+    // CADA LADO, HACIA ABAJO (Sergio, 30-nov). Esto era una tabla de cuatro
+    // columnas con todas las acciones en UNA línea: con siete órdenes de MLI
+    // la fila se salía de la ventana y el selector de la op previa —lo único
+    // que hay que tocar— quedaba por fuera, sin forma de llegar a él. La app
+    // decía "Falta elegir la op previa del lado 1" y no dejaba avanzar.
+    // Ahora cada lado es un bloque: las acciones una debajo de otra y el
+    // selector a todo el ancho, siempre a la vista.
+    const color = b.ladoFX === 'SELL' ? 'var(--sell)' : 'var(--buy)';
+    const lineas = b.detalle.map(d=>`<tr>
+        <td style="padding:2px 12px 2px 0;">${_esc(d.security)}</td>
+        <td style="padding:2px 12px 2px 0;">${b.ladoAccion}</td>
+        <td class="num" style="padding:2px 0;">${fmtInt(d.qty)}</td></tr>`).join('');
+    return `<div class="wmco-lado" style="border:1px solid var(--border,#2a2f3a);border-radius:8px;padding:12px 14px;margin-bottom:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;">
+        <div style="font-weight:700;">Lado ${i+1} · <span style="color:${color};">${ladoFXtxt}</span>
+          <span class="field-note" style="font-weight:400;"> · ${b.detalle.length} orden(es)</span></div>
+        <div>Giro COP (exacto): <b>${fmtCOP(b.netoCOP)}</b></div>
+      </div>
+      <table style="margin:8px 0 10px;width:auto;font-size:12.5px;"><tbody>${lineas}</tbody></table>
+      <label class="field-note" for="previoSel_${i}">Op FX previa a corregir</label>
+      <select id="previoSel_${i}" style="width:100%;max-width:100%;margin-top:4px;">${selOpts}</select>
+    </div>`;
   }).join('');
 
   document.getElementById('previosWMCOBody').innerHTML = `
@@ -14210,10 +14226,7 @@ function mostrarSelectorPreviosWMCO(){
       Cliente <b>${nombreCliente}</b>. El giro en pesos ya es exacto (sale de las acciones). Por cada lado, elegí la operación FX que ya registraste; le corrijo el <b>monto USD = giro COP ÷ tasa ya registrada</b>. La tasa no cambia.
     </div>
     ${selectorTrader}
-    <div class="blotter-wrap"><table>
-      <thead><tr><th>Acciones</th><th style="text-align:center;">FX</th><th class="num">Giro COP (exacto)</th><th>Op FX previa a corregir</th></tr></thead>
-      <tbody>${filas}</tbody>
-    </table></div>
+    ${filas}
     ${hayFaltantes ? '<div class="field-note" style="color:var(--sell);margin-top:10px;">⚠ Falta una op FX registrada para al menos un lado. Registrala primero como WMCO, o volvé y elegí VWAP.</div>' : ''}
   `;
   document.getElementById('modalPreviosWMCO').style.display = 'flex';
@@ -14234,7 +14247,12 @@ function aplicarCorreccionWMCO(){
   for(let i=0;i<p.bloques.length;i++){
     const sel = document.getElementById('previoSel_'+i);
     const opId = sel ? Number(sel.value) : 0;
-    if(!opId){ alert('Falta elegir la op previa del lado '+(i+1)+'.'); return; }
+    if(!opId){
+      alert('Falta elegir la op previa del lado '+(i+1)+'.');
+      // …y se lleva la vista hasta ese selector, para que no haya que buscarlo.
+      try{ sel.scrollIntoView({block:'center'}); sel.focus(); sel.style.outline = '2px solid var(--warn,#f59e0b)'; }catch(e){}
+      return;
+    }
     if(elegidas.includes(opId)){ alert('Elegiste la misma op previa para dos lados. Cada lado debe corregir una op distinta.'); return; }
     elegidas.push(opId);
   }
@@ -42516,7 +42534,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-11-30 21:50 UTC · v406';
+const BUILD_ID = '2026-11-30 22:05 UTC · v407';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
