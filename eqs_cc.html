@@ -11684,6 +11684,9 @@ async function cargarArchivoFidessa(input, tipo){
       _fidessaFoliosRaw = filas;
       document.getElementById('fidessaStatus').textContent = (_fidessaTradesRaw ? `Trades: ${Object.keys(_fidessaTradesRaw).length} órdenes leídas. ` : 'Falta cargar Trades. ') + `Folios: ${filas.length} filas leídas.`;
       renderFidessaFoliosPanelRaw();
+      // Copia tal cual vino el archivo: conciliar les escribe encima a estas filas
+      // (les pega la orden), y el arqueo necesita verlas como llegaron.
+      _fidessaGuardando.foliosCrudos = filas.map(f=>({ ...f }));
       _fidessaGuardando.folios = guardarFidessaFoliosSupabase(filas);
     }
 
@@ -14891,7 +14894,7 @@ async function guardarFidessaFoliosSupabase(filas){
 let _arqueo = null;
 // Promesas del último guardado de cada archivo, para que quien suba desde el
 // Arqueo pueda esperar a que la base quede escrita antes de decir "listo".
-const _fidessaGuardando = { trades:null, folios:null };
+const _fidessaGuardando = { trades:null, folios:null, foliosCrudos:null };
 //
 // EL CUADRO POR CLIENTE (corregido el mismo 30-nov, v410)
 // -------------------------------------------------------
@@ -14919,7 +14922,13 @@ function arqueoCalcular(trades, folios){
     q:Number(f.cantidad) || 0, px:Number(f.precio) || 0, poid: f.parent_order_id ? String(f.parent_order_id) : '',
     notes:String(f.notes || '') }));
   const conPoid = new Set(F.filter(f=>f.poid).map(f=>f.tcn + '|' + f.esp));
-  const M = F.filter(f=> !!f.poid || !conPoid.has(f.tcn + '|' + f.esp));   // lo que fue a mercado
+  // PARADO (GRUPOSURA de COLFONDOS, 30-nov): el reparto de un parado viene con
+  // el lado CONTRARIO al de la orden del cliente. Si una fila trae el número de
+  // una orden de Trades pero el lado opuesto, es reparto, no mercado: la app se
+  // lo pega a la orden al conciliar y aquí salían 10.200 "de más" en compra.
+  const ordenDe = {}; T.forEach(t=>{ ordenDe[t.oid] = t; });
+  const esReparto = f => { const t = f.poid && ordenDe[f.poid]; return !!t && t.esp === f.esp && t.lado !== f.lado; };
+  const M = F.filter(f=> !esReparto(f) && (!!f.poid || !conPoid.has(f.tcn + '|' + f.esp)));   // lo que fue a mercado
   // --- 1. por especie y lado ---
   const g = {};
   const de = (e,l) => g[e + '|' + l] || (g[e + '|' + l] = { esp:e, lado:l, ordenes:0, done:0, mercado:0, bruto:0 });
@@ -14932,7 +14941,6 @@ function arqueoCalcular(trades, folios){
     return { ...a, dif, px, valor: Math.abs(dif) * px, posicion };
   }).sort((a,b)=> b.valor - a.valor || a.esp.localeCompare(b.esp) || a.lado.localeCompare(b.lado));
   // --- 2. por cliente ---
-  const ordenDe = {}; T.forEach(t=>{ ordenDe[t.oid] = t; });
   const directo = {}, bloques = {};          // bloques[esp|lado][ref] = cantidad sin orden conocida
   M.forEach(f=>{
     const t = f.poid && ordenDe[f.poid];
@@ -15023,7 +15031,7 @@ async function arqueoProcesar(){
   const ahora = new Date().toISOString();
   _arqueo = arqueoCalcular(
     Object.entries(_fidessaTradesRaw).map(([oid,t])=>({ folio_orden:oid, grupo:t.grupo, security:t.security, lado:t.lado, qty_done:t.qtyDone, avg_px:t.avgPx, notes:t.notes, trailer:t.trailer })),
-    _fidessaFoliosRaw.map(f=>({ tcn:f.tcn, side:f.side, instrument:f.instrument, cantidad:f.cantidad, precio:f.precio, parent_order_id:f.parentOrderId, notes:f.notes })));
+    (_fidessaGuardando.foliosCrudos || _fidessaFoliosRaw).map(f=>({ tcn:f.tcn, side:f.side, instrument:f.instrument, cantidad:f.cantidad, precio:f.precio, parent_order_id:f.parentOrderId, notes:f.notes })));
   _arqueo.subido = ahora;
   arqueoRender();
   st.textContent = 'Procesado. Guardando en la base…';
@@ -15072,24 +15080,22 @@ function arqueoRender(){
   const cm = A.porCliente.filter(a=>a.dif);
   if(cm.length || A.sinOrden.length){
     h += `<div class="section-label" style="margin:18px 0 6px;">Por cliente</div>
-      <div class="field-note" style="margin-bottom:6px;"><b>Directo</b>: ejecuciones con el número de la orden del cliente. <b>Atribuido</b>: ejecuciones de órdenes hijas o agregadas (su número no está en Trades), que se le cuentan al cliente al que le faltan en esa especie y lado. Es deducción.</div>
       <div class="blotter-wrap"><table><thead><tr><th>Cliente</th><th>Especie</th><th>Lado</th><th class="num">Trades (ejecutado)</th>
-       <th class="num">Folios directos</th><th class="num">Atribuido</th><th class="num">Diferencia</th><th class="num">Valor aprox.</th><th></th></tr></thead><tbody>` +
+       <th class="num">Folios</th><th class="num">Diferencia</th><th class="num">Valor aprox.</th><th></th></tr></thead><tbody>` +
       cm.map((a,i)=>`<tr><td><b>${_esc(a.cliente)}</b></td><td>${_esc(a.esp)}</td><td>${a.lado}</td>
-        <td class="num">${fmtInt(a.done)}</td><td class="num">${fmtInt(a.directo)}</td><td class="num">${a.atribuido ? fmtInt(a.atribuido) : '—'}</td>
+        <td class="num">${fmtInt(a.done)}</td><td class="num">${fmtInt(a.folios)}</td>
         <td class="num" style="font-weight:700;color:var(--sell);">${fmtInt(a.dif)}</td><td class="num">${mm(a.valor)}</td>
         <td><button class="btn small ghost" onclick="arqueoVerOrdenes(${i})">${a.ordenes.length} orden(es)</button></td></tr>
-        <tr id="arqOrd_${i}" style="display:none;"><td colspan="9" style="padding:6px 12px 12px 28px;">
-          <table style="width:auto;font-size:12px;"><thead><tr><th>Parent Order ID</th><th>Account</th><th>Trailer</th><th class="num">Ejecutado</th><th class="num">Folios directos</th><th class="num">Falta directo</th></tr></thead><tbody>` +
+        <tr id="arqOrd_${i}" style="display:none;"><td colspan="8" style="padding:6px 12px 12px 28px;">
+          <table style="width:auto;font-size:12px;"><thead><tr><th>Parent Order ID</th><th>Account</th><th>Trailer</th><th class="num">Ejecutado</th><th class="num">Folios con su número</th></tr></thead><tbody>` +
           a.ordenes.map(o=>`<tr><td class="mono-id">${_esc(o.oid)}</td><td>${_esc(o.notes || '—')}</td><td>${_esc(o.trailer || '—')}</td>
-            <td class="num">${fmtInt(o.done)}</td><td class="num">${fmtInt(o.folios)}</td>
-            <td class="num" style="${o.done - o.folios ? 'font-weight:700;color:var(--sell);' : ''}">${fmtInt(o.done - o.folios)}</td></tr>`).join('') +
+            <td class="num">${fmtInt(o.done)}</td><td class="num">${fmtInt(o.folios)}</td></tr>`).join('') +
           `</tbody></table>` +
-          (a.atribuidos.length ? `<div class="field-note" style="margin-top:6px;">Atribuido de órdenes hijas / agregadas: ` +
+          (a.atribuidos.length ? `<div class="field-note" style="margin-top:6px;">Además, ejecutado por órdenes hijas o agregadas (ya sumado en Folios): ` +
             a.atribuidos.map(b=>`<span class="mono-id">${_esc(b.ref)}</span> (${fmtInt(b.q)})`).join(' · ') + `</div>` : '') +
         `</td></tr>`).join('') +
       A.sinOrden.map(b=>`<tr><td><i>Mercado sin orden conocida</i></td><td>${_esc(b.esp)}</td><td>${b.lado}</td>
-        <td class="num">—</td><td class="num">—</td><td class="num">${fmtInt(b.q)}</td>
+        <td class="num">—</td><td class="num">${fmtInt(b.q)}</td>
         <td class="num" style="font-weight:700;color:var(--warn,#f59e0b);">${fmtInt(-b.q)}</td><td class="num"></td><td class="mono-id">${_esc(b.ref)}</td></tr>`).join('') +
       `</tbody></table></div>`;
   }
@@ -15117,11 +15123,11 @@ async function arqueoExcel(){
   };
   hoja('Por especie', ['Especie','Lado','Órdenes','Trades (ejecutado)','Folios (mercado)','Diferencia','La mesa queda','Precio prom.','Valor aprox.'],
     A.porEspecie.map(a=>[a.esp, a.lado, a.ordenes, a.done, a.mercado, a.dif, a.posicion, Math.round(a.px*100)/100, Math.round(a.valor)]));
-  hoja('Por cliente', ['Cliente','Especie','Lado','Trades (ejecutado)','Folios directos','Atribuido (hijas/agregadas)','Diferencia','Valor aprox.','De dónde sale lo atribuido'],
-    A.porCliente.filter(a=>a.dif).map(a=>[a.cliente, a.esp, a.lado, a.done, a.directo, a.atribuido, a.dif, Math.round(a.valor), a.atribuidos.map(b=>`${b.ref} (${b.q})`).join(' · ')])
-     .concat(A.sinOrden.map(b=>['Mercado sin orden conocida', b.esp, b.lado, '', '', b.q, -b.q, '', b.ref])));
-  hoja('Órdenes', ['Cliente','Especie','Lado','Parent Order ID','Account','Trailer','Ejecutado','Folios directos','Falta directo'],
-    A.porCliente.filter(a=>a.dif).flatMap(a=>a.ordenes.map(o=>[a.cliente, a.esp, a.lado, o.oid, o.notes, o.trailer, o.done, o.folios, o.done - o.folios])));
+  hoja('Por cliente', ['Cliente','Especie','Lado','Trades (ejecutado)','Folios','Diferencia','Valor aprox.','Órdenes hijas / agregadas incluidas en Folios'],
+    A.porCliente.filter(a=>a.dif).map(a=>[a.cliente, a.esp, a.lado, a.done, a.folios, a.dif, Math.round(a.valor), a.atribuidos.map(b=>`${b.ref} (${b.q})`).join(' · ')])
+     .concat(A.sinOrden.map(b=>['Mercado sin orden conocida', b.esp, b.lado, '', b.q, -b.q, '', b.ref])));
+  hoja('Órdenes', ['Cliente','Especie','Lado','Parent Order ID','Account','Trailer','Ejecutado','Folios con su número'],
+    A.porCliente.filter(a=>a.dif).flatMap(a=>a.ordenes.map(o=>[a.cliente, a.esp, a.lado, o.oid, o.notes, o.trailer, o.done, o.folios])));
   const buf = await wb.xlsx.writeBuffer();
   const url = URL.createObjectURL(new Blob([buf], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   const a = document.createElement('a'); a.href = url; a.download = `Arqueo_diario_${_hoyISO().replace(/-/g,'')}.xlsx`;
@@ -42854,7 +42860,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-11-30 23:05 UTC · v410';
+const BUILD_ID = '2026-11-30 23:45 UTC · v411';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
