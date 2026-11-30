@@ -14217,7 +14217,7 @@ function mostrarSelectorPreviosWMCO(){
       </div>
       <table style="margin:8px 0 10px;width:auto;font-size:12.5px;"><tbody>${lineas}</tbody></table>
       <label class="field-note" for="previoSel_${i}">Op FX previa a corregir</label>
-      <select id="previoSel_${i}" style="width:100%;max-width:100%;margin-top:4px;">${selOpts}</select>
+      <select id="previoSel_${i}" style="width:100%;max-width:100%;margin-top:4px;" onchange="_wmcoPintarCuadro()">${selOpts}</select>
     </div>`;
   }).join('');
 
@@ -14227,9 +14227,43 @@ function mostrarSelectorPreviosWMCO(){
     </div>
     ${selectorTrader}
     ${filas}
+    <div id="wmcoCuadroFX"></div>
     ${hayFaltantes ? '<div class="field-note" style="color:var(--sell);margin-top:10px;">⚠ Falta una op FX registrada para al menos un lado. Registrala primero como WMCO, o volvé y elegí VWAP.</div>' : ''}
   `;
   document.getElementById('modalPreviosWMCO').style.display = 'flex';
+  _wmcoPintarCuadro();
+}
+
+// EL CUADRO DE FX PARA BLOOMBERG, TAMBIÉN EN EL CIERRE ATADO A WMCO
+// (Sergio, 30-nov: "Nunca vi los cuadros para pegar en Bloomberg"). El 23-nov
+// se puso en "Consolidar y cerrar FX" por VWAP y en el lote, pero el camino de
+// WMCO usa otra ventana y se quedó por fuera. Mismos números que se corrigen:
+// MT = giro COP del lado, tasa = la de la op previa elegida, USD = MT ÷ tasa,
+// y el SD sale de las fechas de esa misma op. Un lado sin op elegida no sale.
+function _wmcoCuadrosFX(){
+  const p = _cruceFXPendiente;
+  if(!p || !p.bloques || !p.bloques.length) return [];
+  const c = { cliente:p.cliente, trader:p.trader || '', SELL:null, BUY:null };
+  let alguno = false;
+  p.bloques.forEach((b,i)=>{
+    const sel = document.getElementById('previoSel_' + i);
+    const op = sel && Number(sel.value) ? (operaciones || []).find(o=>o.id === Number(sel.value)) : null;
+    const tasa = op ? tasaPrevioOp(op) : 0;
+    if(!(tasa > 0)) return;
+    const mt = redondear(Number(b.netoCOP) || 0, 2);
+    const d1 = _fxFecha(op.tradeDate), d2 = _fxFecha(op.settleDate);
+    c[b.ladoAccion === 'Compra' ? 'BUY' : 'SELL'] = {
+      tasa, mt, usd: redondear(mt / tasa, 2),
+      sd: ((d1 instanceof Date && d2 instanceof Date) ? _fxDiasHabiles(d1, d2) : '') || 'T+2' };
+    alguno = true;
+  });
+  return alguno ? [c] : [];
+}
+function _wmcoPintarCuadro(){
+  const el = document.getElementById('wmcoCuadroFX');
+  if(!el) return;
+  _cuadroFXCruce = _wmcoCuadrosFX();
+  el.innerHTML = _cuadrosFXHtml(_cuadroFXCruce, 'cruce');
 }
 
 // Aplica la corrección: por cada lado, USD = netoCOP ÷ tasa de la op elegida.
@@ -14281,7 +14315,10 @@ function aplicarCorreccionWMCO(){
     });
   }
 
+  // El cuadro queda flotando para copiarlo después de cerrar la ventana.
+  let _csFin = []; try{ _csFin = _wmcoCuadrosFX(); }catch(e){}
   document.getElementById('modalPreviosWMCO').style.display = 'none';
+  try{ _mostrarCuadroFXFlotante(_csFin); }catch(e){}
   _tradesConsolidar.clear();
   renderFidessaTradesPanel();
   const cli = p.cliente, trader = p.trader || '';
@@ -42534,7 +42571,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-11-30 22:05 UTC · v407';
+const BUILD_ID = '2026-11-30 22:20 UTC · v408';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
