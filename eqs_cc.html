@@ -7978,6 +7978,10 @@ const ALIAS_GRUPO = {
   // las dos claves no se pisan (Sergio, 20-oct).
   BTG_AM: 'BTG PACTUAL AM',
   'BTG AM': 'BTG PACTUAL AM',
+  // BTG AM empezó a mandar sus órdenes por EMSX (Sergio, 30-nov): la firma
+  // llega como 'BTG PACTUAL SA COMIS DE BOLSA'. Es el asset management, no
+  // BTG Cayman, que sigue llegando por el Account 'BTG'.
+  'BTG PACTUAL SA COMIS DE BOLSA': 'BTG PACTUAL AM',
   // El CLIENT de Fidessa no siempre es el nombre del grupo: sin estos alias el
   // cliente tenía folios pero NO aparecía en el desplegable (no se podía filtrar
   // ni reportar). Detectado en la auditoría de cierre del 04-ago.
@@ -9295,9 +9299,18 @@ function coincideFiltroRVL({cliente, cuenta, especie, lado, exacto, soloEspecieL
     const palabras = t => String(t||'').split(/[^A-Z0-9]+/)
       .filter(x => x.length >= 4 && !GENERICAS.includes(x));
     const pa = palabras(a), pb = palabras(b), pn = palabras(nombreCompleto);
-    const matchFirm = a === b || a.includes(b) || b.includes(a) ||
+    let matchFirm = a === b || a.includes(b) || b.includes(a) ||
       pa.some(x => pb.includes(x)) ||
       (nombreCompleto && pa.some(x => pn.includes(x)));
+    // SI LA FIRMA YA TIENE DUEÑO, NO SE ADIVINA (30-nov). 'BTG PACTUAL SA
+    // COMIS DE BOLSA' comparte la palabra PACTUAL con BTG Cayman y con BTG AM:
+    // por palabras calzaba con los DOS. Cuando la firma está escrita en la
+    // tabla de alias, vale solo para ese cliente — salvo que la orden traiga
+    // un Account que también tenga dueño: ahí manda el Account, como siempre.
+    if(ALIAS_GRUPO[a]){
+      const _cta = String(cuenta || '').toUpperCase().trim();
+      matchFirm = ALIAS_GRUPO[_cta] ? false : (ALIAS_GRUPO[a] === fc);
+    }
     // La cuenta (account) es más confiable que el Originating Firm para
     // órdenes que Sergio digita a mano en Bloomberg por instrucción de chat
     // — ahí el firm queda genérico ("CREDICORP CAPITAL COLOMBIA SA") pero
@@ -42423,7 +42436,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-11-30 16:55 UTC · v403';
+const BUILD_ID = '2026-11-30 17:55 UTC · v404';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
