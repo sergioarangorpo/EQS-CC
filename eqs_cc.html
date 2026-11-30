@@ -21175,6 +21175,17 @@ function _dashDatos(){
     });
     sumar('RVI', _dashCorto(cli), volumen, vendemos - compramos, true);
   });
+  // EL ERROR DE EJECUCIÓN TAMBIÉN ES UTILIDAD DE RVI (Sergio, 30-nov).
+  // Iba a la Planilla COP y al BO, pero el Dashboard nunca lo sumó: el 30-nov
+  // faltaban los US$4.366 del error de VOO asociado a COLFONDOS. Se suma al
+  // cliente elegido, sin volumen (no es una operación suya, es un P&G). Si
+  // quedó sin cliente no se esconde: sale con nombre propio.
+  (historial||[]).filter(e => e.esError && e.errorLider).forEach(e=>{
+    const pyg = Number(e.errorPyg) || 0;
+    if(!pyg) return;
+    const k = _dashClave(String(e.errorClienteCOP || '').trim());
+    sumar('RVI', k ? _dashCorto(k) : 'ERROR SIN CLIENTE', 0, pyg, true);
+  });
 
   // Lo que está FILLED en EMSX y todavía no se ha registrado: el volumen ya se
   // operó, así que debe verse desde ya. Cuando se guarde la operación sale de
@@ -35746,6 +35757,53 @@ function generarTC(){
 function toggleTodosHist(cb){
   document.querySelectorAll('.hist-check').forEach(c=> c.checked = cb.checked);
 }
+// ---- el error de ejecución, de ida y vuelta a Supabase (30-nov) ----
+const _RVI_ERROR_CAMPOS = ['errorId','errorPyg','errorLider','errorAbierto','errorSaldo','errorQCerrada',
+                           'errorClienteCOP','errorRazonCOP','tipoInstr'];
+function _rviErrorAGuardar(h){
+  if(!h || !h.esError) return null;
+  const o = { esError:true };
+  _RVI_ERROR_CAMPOS.forEach(k=>{ if(h[k] !== undefined) o[k] = h[k]; });
+  return o;
+}
+function _rviErrorDeFila(f){
+  let e = f && f.error;
+  if(typeof e === 'string'){ try{ e = JSON.parse(e); }catch(_){ e = null; } }
+  if(e && typeof e === 'object' && e.esError){
+    const o = { esError:true };
+    _RVI_ERROR_CAMPOS.forEach(k=>{ if(e[k] !== undefined) o[k] = e[k]; });
+    return o;
+  }
+  // Una fila guardada ANTES de existir la columna: su id empieza por ERR.
+  // Se sabe que es un error y de qué grupo; el P&G se recompone abajo. El
+  // cliente NO se adivina: la Planilla COP lo pide.
+  if(/^ERR\d+-/.test(String((f && f.id) || '')))
+    return { esError:true, errorId:String(f.id).split('-')[0], _errorSinDatos:true };
+  return {};
+}
+// Para los errores que volvieron sin sus datos: una sola fila líder por grupo,
+// con el P&G = lo vendido menos lo comprado, si el error quedó cerrado.
+function _rviErrorCompletarGrupos(){
+  const g = {};
+  (historial || []).forEach(h=>{ if(h.esError && h._errorSinDatos) (g[h.errorId] = g[h.errorId] || []).push(h); });
+  Object.values(g).forEach(fs=>{
+    const esV = h => /^s/i.test(String(h.side || ''));
+    const qV = fs.filter(esV).reduce((a,h)=>a + (Number(h.qty)||0), 0);
+    const qC = fs.filter(h=>!esV(h)).reduce((a,h)=>a + (Number(h.qty)||0), 0);
+    const bV = fs.filter(esV).reduce((a,h)=>a + (Number(h.qty)||0) * (Number(h.price)||0), 0);
+    const bC = fs.filter(h=>!esV(h)).reduce((a,h)=>a + (Number(h.qty)||0) * (Number(h.price)||0), 0);
+    const cerrado = qV > 0 && Math.abs(qV - qC) < 0.5;
+    fs.forEach((h,k)=>{
+      h.errorLider = k === 0;
+      h.errorPyg = (k === 0 && cerrado) ? redondear(bV - bC, 2) : 0;
+      h.errorQCerrada = Math.min(qV, qC);
+      h.errorAbierto = !cerrado; h.errorSaldo = qC - qV;
+      h.errorClienteCOP = h.errorClienteCOP || '';
+      delete h._errorSinDatos;
+    });
+  });
+}
+
 // Sube a Supabase lo que haya en el histórico de hoy. El upsert por id evita
 // duplicados, así que se puede llamar en cada guardado.
 async function guardarHistoricoRVI(){
@@ -35772,11 +35830,25 @@ async function guardarHistoricoRVI(){
   // sale igual; lo que se pierde es recuperarlas después de un refresco.
   // No se recuerda el fallo entre llamadas a propósito: un corte de red daría
   // el mismo error y dejaría de guardarlas el resto del día sin motivo.
-  const ok = await guardarEnLotesSupabase('rvi_historico', historial.map(h=>({
+  const _conPatas = h=>({
     ..._fila(h),
     patas: (Array.isArray(h.patas) && h.patas.length) ? h.patas : null,
     lote_id: h.loteId != null ? String(h.loteId) : null,
-  })));
+  });
+  // EL ERROR DE EJECUCIÓN TAMBIÉN SE GUARDA (Sergio, 30-nov).
+  // -----------------------------------------------------------------
+  // Hasta hoy las patas de un error subían a Supabase SIN lo que las hace un
+  // error: la marca, el P&G y el cliente al que se asocia vivían solo en la
+  // memoria del navegador. Al recargar —o desde otro computador— volvían como
+  // operaciones normales con "cliente" FLWU / TFSR, y el error desaparecía
+  // del Dashboard y de la Planilla COP. El 30-nov fueron US$4.366 de VOO de
+  // COLFONDOS que Miguel registró y Sergio no veía.
+  //    alter table rvi_historico add column if not exists error jsonb;
+  // Si la columna todavía no existe se reintenta sin ella, igual que las patas.
+  const ok0 = await guardarEnLotesSupabase('rvi_historico', historial.map(h=>({
+    ..._conPatas(h), error: _rviErrorAGuardar(h) })));
+  if(ok0) return;
+  const ok = await guardarEnLotesSupabase('rvi_historico', historial.map(_conPatas));
   if(ok) return;
   console.warn('Se reintenta el histórico de RVI sin las columnas patas/lote_id. ' +
     'Si el error de arriba dice que no existen, córrelas en Supabase:\n' +
@@ -35832,9 +35904,13 @@ async function cargarHistoricoRVI(){
           return (avg && Math.abs(avg - px) > 1e-9) ? avg : (guardado || px);
         })(),
         espejo: !!f.espejo, comBrokerUnit: Number(f.com_broker_unit)||0,
+        // Lo que la marca como error de ejecución, si lo es (30-nov).
+        ..._rviErrorDeFila(f),
       });
     });
+    _rviErrorCompletarGrupos();
     if(typeof renderHistorial === 'function') renderHistorial();
+    if(typeof renderDashboard === 'function'){ try{ renderDashboard(); }catch(e){} }
     console.log('RVI: ' + filas.length + ' operación(es) recuperadas del histórico');
   }catch(e){ console.warn('No se pudo cargar el histórico de RVI:', e.message); }
 }
@@ -42347,7 +42423,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-11-27 16:05 UTC · v402';
+const BUILD_ID = '2026-11-30 16:55 UTC · v403';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
