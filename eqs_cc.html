@@ -14926,6 +14926,17 @@ function agruparFoliosPorTcnLado(filas){
 
     const padre = conOrden.length === 1 ? conOrden[0] : padres[0];
     if(hijas.length === 0){ directos.push({k, padre}); return; }
+    // UNA FILA DE DISTRIBUCIÓN YA PEGADA A SU ORDEN NO ES EL "PADRE" DE SUS
+    // HERMANAS (Sergio, 30-nov). En el GRUPOSURA de COLFONDOS, la fila de
+    // CESANTÍAS LP ya tenía su orden y las dos de RETIRO no: se tomaba la de
+    // CESANTÍAS como el print agregado del composite y se DESCARTABA — 819
+    // acciones que desaparecían sin aviso. Es un folio directo de su dueño;
+    // las que quedaron sin orden siguen huérfanas, a la vista.
+    if(conOrden.length === 1 && padre._dist){
+      directos.push({k, padre});
+      huerfanos.push({k, filas: hijas});
+      return;
+    }
     // Un padre cuyo Parent Order ID SÍ corresponde a una orden real no puede
     // absorber hijas de OTRO cliente. Pasó el 05-ago a media jornada: en el TCN
     // 603565 convivían la venta de BTG (40.000, POID de su propia orden) con
@@ -15449,6 +15460,7 @@ function procesarFidessa(){
   // necesita más. Si queda UNA sola con déficit, es esa. Si quedan dos,
   // NO se asigna: huérfana visible antes que adivinada.
   let _distCasadas = 0;
+  const _distDudosas = {};
   {
     const cubierto = {};
     _fidessaFoliosRaw.forEach(f=>{
@@ -15475,10 +15487,48 @@ function procesarFidessa(){
       const conDeficit = cand.filter(oid =>
         (Number(_fidessaTradesRaw[oid].qtyDone)||0) - (cubierto[oid]||0) > 0);
       const elegidas = conDeficit.length ? conDeficit : cand;
-      if(elegidas.length !== 1) return;          // ante duda, huérfana visible
+      if(elegidas.length !== 1){               // ante duda, huérfana visible…
+        // …salvo que el propio archivo ya traiga el reparto hecho (ver abajo).
+        const k = cli + '|' + esp + '|' + n;
+        (_distDudosas[k] = _distDudosas[k] || { ordenes: elegidas.slice(), filas: [] }).filas.push(f);
+        return;
+      }
       f.parentOrderId = elegidas[0];
+      f._dist = true;                            // nació como fila de distribución
       cubierto[elegidas[0]] = (cubierto[elegidas[0]]||0) + (Number(f.cantidad)||0);
       _distCasadas++;
+    });
+    // DOS ÓRDENES DEL MISMO PORTAFOLIO EN LA MISMA OPERACIÓN (Sergio, 30-nov)
+    // -----------------------------------------------------------------
+    // COLFONDOS vendió GRUPOSURA "parado" a 83.000 con TRES órdenes: 819 de
+    // CESANTÍAS LP y dos de FPO RETIRO PROGRAMADO (4.217 y 5.164). Fidessa
+    // trae el reparto ya hecho, sin Parent Order ID: por cada folio, una fila
+    // para cada orden. La de CESANTÍAS tenía un solo dueño posible y se
+    // pegaba; las dos de RETIRO tenían DOS candidatas y, "ante duda", ninguna
+    // se asignaba — así que al marcar las órdenes no aparecía ningún folio.
+    //
+    // No hay que adivinar: Fidessa reparte cada folio A PRORRATA entre las
+    // órdenes, así que en cada folio la fila más pequeña es de la orden más
+    // pequeña. Se arma ese reparto y se acepta SOLO si llena cada orden
+    // EXACTO, a la acción. Si no cuadra, se queda como estaba: huérfana.
+    Object.values(_distDudosas).forEach(g=>{
+      const falta = oid => (Number(_fidessaTradesRaw[oid].qtyDone)||0) - (cubierto[oid]||0);
+      const ords = g.ordenes.slice().sort((a,b)=> falta(a) - falta(b) || String(a).localeCompare(String(b)));
+      const porTcn = {};
+      g.filas.forEach(f=>{ (porTcn[f.tcn] = porTcn[f.tcn] || []).push(f); });
+      const plan = [], suma = {};
+      const cuadraForma = Object.values(porTcn).every(rs=>{
+        if(rs.length !== ords.length) return false;
+        rs.slice().sort((a,b)=> (Number(a.cantidad)||0) - (Number(b.cantidad)||0) || (a.ord||0) - (b.ord||0))
+          .forEach((f,i)=>{ plan.push([f, ords[i]]); suma[ords[i]] = (suma[ords[i]]||0) + (Number(f.cantidad)||0); });
+        return true;
+      });
+      if(!cuadraForma || !ords.every(oid => suma[oid] === falta(oid))) return;
+      plan.forEach(([f, oid])=>{
+        f.parentOrderId = oid; f._dist = true;
+        cubierto[oid] = (cubierto[oid]||0) + (Number(f.cantidad)||0);
+        _distCasadas++;
+      });
     });
   }
   // --- 0.d) SEGUNDA PASADA DE ALIAS, YA CON LA DISTRIBUCIÓN PEGADA ----
@@ -42466,7 +42516,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-11-30 19:15 UTC · v405';
+const BUILD_ID = '2026-11-30 21:50 UTC · v406';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
