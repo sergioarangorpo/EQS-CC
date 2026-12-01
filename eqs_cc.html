@@ -27317,7 +27317,7 @@ async function aplicarCanastaRVI(){
     // Comisión del cliente: UCITS como % del gross, ETF/ADR por acción.
     // Siempre con el mínimo de USD 20.
     // PROTECCIÓN cobra por acción también en UCITS: `ucitPorAccionRVI`.
-    const base = (tipo === 'UCIT' && !ucitPorAccionRVI(cfg))
+    const base = cobraPctGrossRVI(cfg, tipo === 'UCIT')
       ? gross * (cfg.comUCIT||0) : qty * (cfg.comETF||0);
     // El mínimo de USD 20 respeta la lista de exentos (Protección, Colfondos,
     // Porvenir). Antes se aplicaba a todos sin mirar (Sergio, 18-sep).
@@ -33628,7 +33628,9 @@ const clientesRVI = {
     nombre:'AVAL FIDUCIARIA SA',
     // TAX ID tomado del Trade Confirmation del 19-ago.
     taxId:'860.068.182',
-    comETF:0.004, comUCIT:0.05/100, comADR:0.004,   // UCITS al 0,05% del gross (Sergio, 01-sep)
+    // 0,05% DEL GROSS EN TODO, mínimo USD 20 (Sergio, 01-dic). `comETF` y
+    // `comADR` quedan escritos pero NO se usan mientras esté la marca.
+    comETF:0.004, comUCIT:0.05/100, comADR:0.004, todoPctGross:true,
     // Los accounts llegan en el ACCOUNT de EMSX (ej. FO-274OQUINTE); no hay
     // lista fija, así que se deja abierta y se toma la que venga.
     portafolios:[],
@@ -34965,6 +34967,20 @@ const RVI_BROKERS_CON_COSTO = ['CCSI','TFSC','BTGH'];
 function ucitPorAccionRVI(db){
   return !!(db && db.ucitPorAccion);
 }
+// LA MARCA CONTRARIA: el cliente paga % DEL GROSS EN TODO (Sergio, 01-dic).
+// AVAL FIDUCIARIA es 0,05% del gross, mínimo USD 20, sea UCITS, ETF de EE. UU.
+// o ADR. Estaba como "UCITS al %, US por acción" y el JPST del 01-dic salió
+// con 8.960 x 0,004 = 35,85 en vez de 224,85; en noviembre XLU, BBJP y EEM
+// igual. El porcentaje es `comUCIT`, que para estos clientes es LA tarifa.
+// SOLO lo que paga el cliente: lo que nos cobra el broker no mira esta marca.
+function todoPctGrossRVI(db){
+  return !!(db && db.todoPctGross);
+}
+// Una sola pregunta para todos los sitios que calculan la comisión del
+// cliente: ¿esta línea va como % del gross?
+function cobraPctGrossRVI(db, esUCIT){
+  return todoPctGrossRVI(db) || (!!esUCIT && !ucitPorAccionRVI(db));
+}
 
 // La tarifa del cliente para una línea, ya resuelta la regla de arriba.
 // NO toca lo que CCSI nos cobra a NOSOTROS: ese es otro acuerdo y sigue
@@ -34972,7 +34988,7 @@ function ucitPorAccionRVI(db){
 function tarifaClienteRVI(db, tipo, qty, gross){
   if(!db) return 0;
   const t = String(tipo||'').toUpperCase();
-  if(t === 'UCIT' && !ucitPorAccionRVI(db)) return gross * (db.comUCIT||0);
+  if(cobraPctGrossRVI(db, t === 'UCIT'))    return gross * (db.comUCIT||0);
   if(t === 'ADR' && db.comADR != null)      return qty * db.comADR;
   return qty * (db.comETF||0);
 }
@@ -35317,7 +35333,7 @@ function renderArqueoRVI(){
     const t = String(refCli.tipo||'').toUpperCase();
     // El ISIN manda sobre el tipo: un IE/LU es UCITS aunque arriba diga ETF.
     // Salvo que el cliente cobre por acción en todo, como PROTECCIÓN.
-    if((t === 'UCIT' || /^(IE|LU)/i.test(String(isin||''))) && !ucitPorAccionRVI(db))
+    if(cobraPctGrossRVI(db, t === 'UCIT' || /^(IE|LU)/i.test(String(isin||''))))
       return redondear(grossCli * db.comUCIT, 2);
     return redondear((qCli||qEjec) * (t === 'ADR' ? db.comADR : db.comETF), 2);
   })();
@@ -35713,11 +35729,13 @@ function calcularComisiones(clienteKey, tipo, qty, price, opts){
   const brokerCobra = !opts.broker || RVI_BROKERS_CON_COSTO.some(x=>String(opts.broker).toUpperCase().includes(x));
   const minBroker = brokerCobra ? CCSI.minUSD : 0;
   if(tipo==='ETF'){
-    costCliente = Math.max(qty * db.comETF, minCliente);
+    costCliente = todoPctGrossRVI(db) ? Math.max(gross * db.comUCIT, minCliente)
+                                      : Math.max(qty * db.comETF, minCliente);
     tarifaCCSIusada = brokerCobra ? (comCcsiEdit!=null ? comCcsiEdit : CCSI.comETF) : 0;
     costCCSI    = brokerCobra ? Math.max(qty * tarifaCCSIusada, minBroker) : 0;
   } else if(tipo==='ADR'){
-    costCliente = Math.max(qty * db.comADR, minCliente);
+    costCliente = todoPctGrossRVI(db) ? Math.max(gross * db.comUCIT, minCliente)
+                                      : Math.max(qty * db.comADR, minCliente);
     tarifaCCSIusada = brokerCobra ? (comCcsiEdit!=null ? comCcsiEdit : CCSI.comADR) : 0;
     costCCSI    = brokerCobra ? Math.max(qty * tarifaCCSIusada, minBroker) : 0;
   } else { // UCIT
@@ -35879,7 +35897,7 @@ function calcularRVI(){
   const db = clientesRVI[clienteKey];
   // El rótulo tiene que decir lo que de verdad se le cobra: con la marca,
   // un UCITS muestra "$0.004/acc" y no "0.04%".
-  const tarifaLabel = (tipo==='UCIT' && !ucitPorAccionRVI(db))
+  const tarifaLabel = cobraPctGrossRVI(db, tipo==='UCIT')
     ? (db.comUCIT*100).toFixed(2)+'%' : '$'+db.comETF+'/acc';
   const ccsiLabel   = tipo==='UCIT' ? (c.tarifaCCSIusada*100).toFixed(2)+'%' : '$'+c.tarifaCCSIusada+'/acc';
   document.getElementById('rc-tarifa-cliente').textContent = tarifaLabel;
@@ -36239,7 +36257,7 @@ function generarTC(){
     // La comisión PACTADA manda, igual que en el panel. Sin esto la pantalla
     // mostraba el 0,07% y el histórico guardaba el 0,05% del maestro.
     const _costCalc = _pctPact != null ? grossAcc * _pctPact
-                    : ((tipo==='UCIT' && !ucitPorAccionRVI(db))
+                    : (cobraPctGrossRVI(db, tipo==='UCIT')
                         ? grossAcc*db.comUCIT : d.qty*db.comETF);
     let costAcc     = costoClienteRVI(db.nombre || clienteKey, _costCalc);
     if(_dosDec) costAcc = _comNuestroFavor(costAcc);
@@ -37163,7 +37181,7 @@ function guardarEdicionRVI(){
     h.cost=parseNum(costOverride);
   } else {
     // La de abajo (h.ccsi) es lo que CCSI nos cobra: esa NO mira la marca.
-    h.cost=(nuevoTipo==='UCIT' && !ucitPorAccionRVI(db))
+    h.cost=cobraPctGrossRVI(db, nuevoTipo==='UCIT')
       ? h.gross*(db?.comUCIT||0.004) : h.qty*(db?.comETF||0.004);
   }
   h.net=h.side==='Sell'?h.gross-h.cost-h.secFee:h.gross+h.cost;
@@ -43051,7 +43069,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-01 19:40 UTC · v412';
+const BUILD_ID = '2026-12-01 20:20 UTC · v413';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
