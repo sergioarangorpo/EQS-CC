@@ -24174,6 +24174,18 @@ async function _errRVLBorrar(id){
   }
 }
 
+// ¿LO NUEVO TRAE "LA MITAD O MENOS" DE LO GUARDADO? (Sergio, 01-dic)
+// El control era `nuevo < guardado * 0.5`, que solo sirve con totales
+// positivos. El 01-dic el día cerró en -22,8 M por el error de CITI, y con
+// negativos la cuenta se voltea: -22,8 es "menor" que -11,4, así que alarmaba
+// con dos planillas IDÉNTICAS. Ahora se mide la caída contra el tamaño de lo
+// guardado: alarma si lo nuevo queda más de medio |guardado| por debajo.
+// Con guardado positivo da exactamente lo mismo que antes.
+function _bajaALaMitad(nuevo, guardado){
+  const n = Number(nuevo) || 0, g = Number(guardado) || 0;
+  return n < g - Math.abs(g) * 0.5;
+}
+
 async function abrirPlanillaCOP(){
   const est = document.getElementById('planillaEstado');
   if(!est) return;
@@ -24316,7 +24328,7 @@ function renderPlanillaCOPPrevia(){
   // la mitad de la producción o la mitad de las filas, lo que salte primero.
   let avisoPisa = '';
   if(yaHay && yaHay.filas > 0){
-    const menosPlata = com < yaHay.comision * 0.5;
+    const menosPlata = _bajaALaMitad(com, yaHay.comision);
     const menosFilas = n   < yaHay.filas    * 0.5;
     avisoPisa = `<div style="background:rgba(${menosPlata||menosFilas ? '239,68,68' : '129,140,248'},.10);
         border-left:3px solid ${menosPlata||menosFilas ? 'var(--sell,#ef4444)' : 'var(--accent,#818cf8)'};
@@ -42967,7 +42979,7 @@ function _diaBloqueArchivo(){
   // El mismo umbral de la Planilla COP: la mitad de la plata o la mitad de las
   // filas, lo que salte primero. Si no, un archivo a medias se lleva un día
   // bueno por delante — que es justo lo que pasó el 23-oct.
-  const menos = hay.n > 0 && (t.com < hay.com * 0.5 || t.n < hay.n * 0.5);
+  const menos = hay.n > 0 && (_bajaALaMitad(t.com, hay.com) || t.n < hay.n * 0.5);
   return `
     <div style="background:rgba(${menos?'239,68,68':'34,197,94'},.10);
         border-left:3px solid ${menos?'var(--sell,#ef4444)':'var(--buy,#22c55e)'};
@@ -43069,7 +43081,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-01 20:20 UTC · v413';
+const BUILD_ID = '2026-12-01 21:25 UTC · v414';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
