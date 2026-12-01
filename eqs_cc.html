@@ -999,6 +999,8 @@
                           background:var(--bg-2,#161b26);color:var(--text-1,#e5e7eb);
                           border:1px solid var(--border,#232938);border-radius:6px;"
                    title="Se toma del informe diario; edítalo si necesitas otro">
+            <button class="btn small ghost" onclick="abrirErrorRVL()"
+                    title="Registrar el P&amp;G de un error de ejecución de RVL. Entra a la Planilla COP del día de su fecha como ERROR DE EJECUCIÓN y le resta al cliente en el Dashboard.">⚠ Error RVL</button>
             <button class="btn small purple" onclick="abrirPlanillaCOP()">📋 Planilla COP</button>
           </div>
         </div>
@@ -21587,6 +21589,20 @@ function _dashDatos(){
     sumar('RVL', cli, bruto, tarifa ? bruto*tarifa : 0, tarifa != null);
   });
 
+  // EL ERROR DE EJECUCIÓN DE RVL RESTA (Sergio, 01-dic). Solo se conoce cuando
+  // se ingresa en el formulario; desde ahí le resta al cliente, sin volumen.
+  // Se suma a la MISMA línea que el cliente ya tenga hoy (CITI_NY y el grupo
+  // CITI del presupuesto son el mismo cliente); si hoy no operó, sale con el
+  // nombre del grupo.
+  (typeof _rvlErrores !== 'undefined' ? _rvlErrores : []).filter(e => String(e.fecha) === hoy).forEach(e=>{
+    const pyg = Number(e.pyg) || 0;
+    if(!pyg) return;
+    const g = grupoDeOperacion(e.cliente, '', ''), gn = g && g.grupo;
+    const k = (gn && Object.keys(M.RVL.clientes).find(c => { const x = grupoDeOperacion(c, '', ''); return !!x && x.grupo === gn; }))
+              || _dashClave(e.cliente) || e.cliente;
+    sumar('RVL', k, 0, pyg, true);
+  });
+
   // ---------- RVI ----------
   // En RVI actuamos como POSICIÓN PROPIA: la utilidad es LO QUE VENDEMOS MENOS
   // LO QUE COMPRAMOS, sobre los NET AMOUNT de las dos patas — con el sec fee y
@@ -23683,6 +23699,29 @@ function filasPlanillaCOP(){
     });
   });
 
+  // ---- ERROR DE EJECUCIÓN DE RVL (Sergio, 01-dic) ----
+  // El 30-nov Fidessa no mandó al cierre el remanente de CITI y cerrar el corto
+  // costó $83,6 MM. No había por dónde meterlo a la planilla. Mismo molde que
+  // el de RVI: fila propia, fondo "ERROR DE EJECUCIÓN", precio y bruto en
+  // cero, y el P&G —COMPLETO, en pesos, sin IVA ni reparto— en la comisión.
+  // Entra en la planilla del día de SU fecha, una fila por especie.
+  (typeof _rvlErrores !== 'undefined' ? _rvlErrores : []).filter(e => String(e.fecha) === hoy).forEach(e=>{
+    const g = grupoDeOperacion(e.cliente, '', '');
+    if(!g || !g.trader){
+      faltan.push(`Error RVL de ${e.nemo} — ${e.cliente} no está en el presupuesto (falta trader).`);
+      return;
+    }
+    filas.push({
+      fondo: 'ERROR DE EJECUCIÓN', grupo: g.grupo, tipo: 'Neto',
+      nemo: e.nemo || '', cantidad: Number(e.cantidad) || 0,
+      precio: 0, bruto: 0,
+      comision: Number(e.pyg) || 0, comisionPct: 0, iva: 0, giro: 0,
+      trader: g.trader, mercado: 'ACCIONES', categoria: g.categoria,
+      liquidacion: parseFechaLocal(hoy), cumplimiento: sumarDiasHabiles(parseFechaLocal(hoy), 2, 'CO'),
+      generadoPor: '',
+    });
+  });
+
   // ---- RVI: la utilidad, pasada a pesos ----
   const _ancRVIUsadas = {};
   (historial||[]).forEach(h=>{
@@ -23985,6 +24024,156 @@ async function guardarPlanillaCOP(filas, fechaISO){
 // la planilla, podría aprobar algo distinto de lo que se vio.
 let _copPrevia = null;
 
+// =====================================================================
+// ERROR DE EJECUCIÓN DE RVL — formulario (Sergio, 01-dic)
+// ---------------------------------------------------------------------
+// Se ingresa UNA vez, aquí, y se guarda en `rvl_errores`. De esa tabla lo leen
+// la Planilla COP (filas "ERROR DE EJECUCIÓN") y el Dashboard (le resta al
+// cliente). Antes de ingresarlo ninguno de los dos lo ve: no hay de dónde.
+// El P&G va COMPLETO y en pesos, tal cual se escribe; negativo = pérdida.
+// =====================================================================
+let _rvlErrores = [];
+let _errRVL = null;      // { fecha, cliente, filas:[{nemo,cantidad,pyg}], msg }
+async function cargarErroresRVL(){
+  try{ _rvlErrores = await supaFetchTodo('rvl_errores', 'order=creado_en.asc') || []; }
+  catch(e){ console.warn('rvl_errores:', e && e.message); }
+  return _rvlErrores;
+}
+// "-81.305.640,00", "-81305640", "$ -81.305.640" -> -81305640
+function _errRVLNum(v){
+  let t = String(v == null ? '' : v).replace(/[$\s]/g, '').replace(/−/g, '-');
+  if(!t) return NaN;
+  const neg = /^\(.*\)$/.test(t) || t.indexOf('-') >= 0;
+  t = t.replace(/[()\-+]/g, '');
+  if(t.indexOf(',') >= 0) t = t.replace(/\./g, '').replace(',', '.');      // 1.234,56
+  else if(/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');         // 1.234.567
+  if(!/^\d+(\.\d+)?$/.test(t)) return NaN;
+  return (neg ? -1 : 1) * Number(t);
+}
+function _errRVLMoneda(n){
+  return isFinite(n) ? Number(n).toLocaleString('es-CO', { style:'currency', currency:'COP', minimumFractionDigits:0, maximumFractionDigits:2 }) : '';
+}
+async function abrirErrorRVL(){
+  if(!_maestroGrupos.length && typeof cargarMaestroGrupos === 'function') await cargarMaestroGrupos();
+  await cargarErroresRVL();
+  _errRVL = { fecha:_hoyISO(), cliente:'', filas:[{ nemo:'', cantidad:'', pyg:'' }], msg:'' };
+  _errRVLPintar();
+}
+function _errRVLCerrar(){ const d = document.getElementById('modalErrRVL'); if(d) d.remove(); _errRVL = null; }
+function _errRVLSet(i, campo, v){
+  if(!_errRVL) return;
+  if(i < 0) _errRVL[campo] = String(v).trim();
+  else if(_errRVL.filas[i]) _errRVL.filas[i][campo] = campo === 'nemo' ? String(v).toUpperCase().trim() : String(v).trim();
+  _errRVL.msg = '';
+  _errRVLPintar();
+}
+function _errRVLAgregar(){ if(_errRVL){ _errRVL.filas.push({ nemo:'', cantidad:'', pyg:'' }); _errRVLPintar(); } }
+function _errRVLQuitar(i){ if(_errRVL){ _errRVL.filas.splice(i, 1); if(!_errRVL.filas.length) _errRVL.filas.push({ nemo:'', cantidad:'', pyg:'' }); _errRVLPintar(); } }
+function _errRVLPintar(){
+  const e = _errRVL; if(!e) return;
+  let div = document.getElementById('modalErrRVL');
+  if(!div){
+    div = document.createElement('div'); div.id = 'modalErrRVL';
+    div.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;z-index:9999;padding:24px;overflow:auto;';
+    document.body.appendChild(div);
+  }
+  const grupos = _maestroGrupos.filter(g=>g.trader).map(g=>g.grupo).sort();
+  const g = e.cliente ? grupoDeOperacion(e.cliente, '', '') : null;
+  const total = e.filas.reduce((a,f)=>{ const n = _errRVLNum(f.pyg); return a + (isFinite(n) ? n : 0); }, 0);
+  const guardados = _rvlErrores.filter(x => String(x.fecha) === e.fecha);
+  const totG = guardados.reduce((a,x)=>a + (Number(x.pyg) || 0), 0);
+  const col = n => n < 0 ? 'var(--sell,#ef4444)' : 'var(--buy,#22c55e)';
+  const inp = 'background:var(--bg-2,#161b26);color:var(--text-1,#e5e7eb);border:1px solid var(--border,#232938);border-radius:6px;padding:5px 8px;font-size:12.5px;';
+  div.innerHTML = `
+    <div style="background:var(--bg-1,#12141a);border:1px solid var(--border,#2a2f3a);border-radius:10px;width:min(760px,96vw);padding:18px 20px;max-height:92vh;overflow:auto;">
+      <div style="font-weight:700;font-size:14px;">ERROR DE EJECUCIÓN · RVL</div>
+      <div class="field-note" style="margin-top:4px;">Una línea por especie. El P&amp;G va completo y en pesos: <b>negativo si se perdió</b>. Entra a la Planilla COP del día de la fecha y le resta al cliente en el Dashboard.</div>
+      <div style="display:flex;gap:14px;margin-top:12px;flex-wrap:wrap;align-items:flex-end;">
+        <label class="field-note">Fecha<br><input type="date" id="errRVLFecha" value="${_esc(e.fecha)}" onchange="_errRVLSet(-1,'fecha',this.value)" style="${inp}"></label>
+        <label class="field-note">Cliente (grupo del presupuesto)<br><select id="errRVLCliente" onchange="_errRVLSet(-1,'cliente',this.value)" style="${inp}min-width:260px;">
+          <option value="">— elegir —</option>${grupos.map(x=>`<option value="${_esc(x)}" ${x === e.cliente ? 'selected' : ''}>${_esc(x)}</option>`).join('')}</select></label>
+        <span class="field-note">${g ? `Trader <b>${_esc(g.trader || '—')}</b> · ${_esc(g.categoria || '')}` : ''}</span>
+      </div>
+      ${e.fecha !== _hoyISO() ? `<div class="field-note" style="margin-top:8px;color:var(--warn,#f59e0b);">⚠ La fecha no es la de hoy. La Planilla COP y el Dashboard solo arman el día de hoy: este error queda guardado con esa fecha, pero no va a entrar a la planilla de hoy.</div>` : ''}
+      <table style="width:100%;margin-top:12px;"><thead><tr><th style="text-align:left;">Especie</th><th style="text-align:right;">Cantidad</th><th style="text-align:right;">P&amp;G (COP)</th><th></th></tr></thead><tbody>
+      ${e.filas.map((f,i)=>{ const n = _errRVLNum(f.pyg), q = _errRVLNum(f.cantidad); return `<tr>
+        <td><input type="text" list="errRVLNemos" value="${_esc(f.nemo)}" onchange="_errRVLSet(${i},'nemo',this.value)" style="${inp}width:150px;"></td>
+        <td style="text-align:right;"><input type="text" inputmode="decimal" value="${_esc(f.cantidad !== '' && isFinite(q) ? fmtInt(q) : f.cantidad)}" onchange="_errRVLSet(${i},'cantidad',this.value)" style="${inp}width:130px;text-align:right;"></td>
+        <td style="text-align:right;"><input type="text" value="${_esc(f.pyg !== '' && isFinite(n) ? _errRVLMoneda(n) : f.pyg)}" onchange="_errRVLSet(${i},'pyg',this.value)" style="${inp}width:200px;text-align:right;font-weight:700;color:${isFinite(n) ? col(n) : 'inherit'};"></td>
+        <td><button class="btn small ghost" onclick="_errRVLQuitar(${i})">✕</button></td></tr>`; }).join('')}
+      <tr><td colspan="2" style="text-align:right;font-weight:700;padding-top:8px;">Total</td>
+          <td style="text-align:right;font-weight:700;padding-top:8px;color:${col(total)};" id="errRVLTotal">${_errRVLMoneda(total)}</td><td></td></tr>
+      </tbody></table>
+      <datalist id="errRVLNemos">${(typeof NEMO_TABLE !== 'undefined' ? NEMO_TABLE : []).map(n=>`<option value="${_esc(n.nuam)}">`).join('')}</datalist>
+      <button class="btn small ghost" style="margin-top:8px;" onclick="_errRVLAgregar()">+ Agregar especie</button>
+      <div id="errRVLMsg" style="margin-top:10px;font-size:12.5px;color:var(--sell,#ef4444);">${e.msg || ''}</div>
+      <div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end;">
+        <button class="btn small ghost" onclick="_errRVLCerrar()">Cerrar</button>
+        <button class="btn small" id="btnErrRVLGuardar" onclick="_errRVLGuardar()">Guardar error</button>
+      </div>
+      ${guardados.length ? `
+      <div class="section-label" style="margin:16px 0 6px;">Ya guardado para el ${_esc(e.fecha)} · total <span style="color:${col(totG)};">${_errRVLMoneda(totG)}</span></div>
+      <table style="width:100%;font-size:12.5px;"><thead><tr><th style="text-align:left;">Cliente</th><th style="text-align:left;">Especie</th><th style="text-align:right;">Cantidad</th><th style="text-align:right;">P&amp;G (COP)</th><th></th></tr></thead><tbody>
+      ${guardados.map(x=>`<tr><td>${_esc(x.cliente)}</td><td>${_esc(x.nemo)}</td><td style="text-align:right;">${fmtInt(Number(x.cantidad) || 0)}</td>
+        <td style="text-align:right;font-weight:700;color:${col(Number(x.pyg) || 0)};">${_errRVLMoneda(Number(x.pyg) || 0)}</td>
+        <td><button class="btn small ghost" onclick="_errRVLBorrar('${_esc(String(x.id))}')">borrar</button></td></tr>`).join('')}
+      </tbody></table>` : ''}
+    </div>`;
+}
+function _errRVLRefrescar(){
+  if(_errRVL) _errRVLPintar();
+  if(typeof renderDashboard === 'function') renderDashboard();
+  // Una vista previa de planilla armada ANTES de este cambio ya no es la buena.
+  const est = document.getElementById('planillaEstado');
+  if(est && typeof _copPrevia !== 'undefined' && _copPrevia && !_copPrevia.aprobada) abrirPlanillaCOP();
+}
+async function _errRVLGuardar(){
+  const e = _errRVL; if(!e) return;
+  const usadas = e.filas.filter(f => f.nemo || f.cantidad || f.pyg);
+  const falla = m => { e.msg = m; _errRVLPintar(); };
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(e.fecha)) return falla('Falta la fecha.');
+  if(!e.cliente) return falla('Elige el cliente.');
+  const g = grupoDeOperacion(e.cliente, '', '');
+  if(!g || !g.trader) return falla(`${e.cliente} no está en el presupuesto (falta trader).`);
+  if(!usadas.length) return falla('Escribe al menos una especie.');
+  const rows = [];
+  for(const f of usadas){
+    const pyg = _errRVLNum(f.pyg), q = f.cantidad === '' ? 0 : _errRVLNum(f.cantidad);
+    if(!f.nemo) return falla('Hay una línea sin especie.');
+    if(!isFinite(pyg)) return falla(`${f.nemo}: el P&G no es un número. Si fue cero, escribe 0.`);
+    if(!isFinite(q) || q < 0) return falla(`${f.nemo}: la cantidad no es un número.`);
+    rows.push({ fecha:e.fecha, cliente:g.grupo, nemo:f.nemo, cantidad:q, pyg });
+  }
+  const btn = document.getElementById('btnErrRVLGuardar'); if(btn) btn.disabled = true;
+  try{
+    const res = await fetch(`${SUPA_URL}/rest/v1/rvl_errores`, { method:'POST',
+      headers:{ 'apikey':SUPA_KEY, 'Authorization':`Bearer ${SUPA_KEY}`, 'Content-Type':'application/json', 'Prefer':'return=representation' },
+      body: JSON.stringify(rows) });
+    if(!res.ok) throw new Error('HTTP ' + res.status + ' ' + (await res.text().catch(()=>'')));
+    const guard = await res.json();
+    _rvlErrores = _rvlErrores.concat(guard);
+    e.filas = [{ nemo:'', cantidad:'', pyg:'' }]; e.msg = '';
+    _errRVLRefrescar();
+    const m = document.getElementById('errRVLMsg');
+    if(m){ m.style.color = 'var(--buy,#22c55e)'; m.textContent = `✓ Guardado: ${guard.length} línea(s). Ya está en la Planilla COP y en el Dashboard.`; }
+  }catch(err){
+    falla('NO se guardó: ' + (err && err.message || err) + '. Vuelve a intentar.');
+  }
+}
+async function _errRVLBorrar(id){
+  const x = _rvlErrores.find(r => String(r.id) === String(id));
+  if(!x || !confirm(`¿Borrar el error de ${x.nemo} (${_errRVLMoneda(Number(x.pyg) || 0)}) de ${x.cliente}?`)) return;
+  try{
+    const res = await fetch(`${SUPA_URL}/rest/v1/rvl_errores?id=eq.${encodeURIComponent(id)}`, { method:'DELETE',
+      headers:{ 'apikey':SUPA_KEY, 'Authorization':`Bearer ${SUPA_KEY}`, 'Prefer':'return=minimal' } });
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    _rvlErrores = _rvlErrores.filter(r => String(r.id) !== String(id));
+    _errRVLRefrescar();
+  }catch(err){
+    if(_errRVL){ _errRVL.msg = 'NO se borró: ' + (err && err.message || err); _errRVLPintar(); }
+  }
+}
+
 async function abrirPlanillaCOP(){
   const est = document.getElementById('planillaEstado');
   if(!est) return;
@@ -23996,6 +24185,8 @@ async function abrirPlanillaCOP(){
       ⚠ No hay maestro de grupos. Corre el SQL de <b>maestro_grupos</b> antes de generar.</div>`;
     return;
   }
+  // Los errores de RVL pudo haberlos ingresado otro computador: se leen frescos.
+  await cargarErroresRVL();
   const { filas, faltan } = filasPlanillaCOP();
   const fecha = _hoyISO();
   // Lo que el día YA tiene guardado. Es el control que faltó el 23-oct: sin
@@ -42860,7 +43051,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-11-30 23:45 UTC · v411';
+const BUILD_ID = '2026-12-01 19:40 UTC · v412';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
@@ -42948,6 +43139,8 @@ cargarCanastasPendientes();
 cargarCierreAnterior();
 cargarEmsxCBDesdeSupabase();
 cargarFidessaDesdeSupabase();
+// Errores de RVL ya ingresados: el Dashboard los tiene que restar desde que abre.
+cargarErroresRVL().then(()=>{ if(_rvlErrores.some(e => String(e.fecha) === _hoyISO()) && typeof renderDashboard === 'function') renderDashboard(); });
 // RVI
 poblarFiltrosRVI();
 cargarEmsxDesdeSupabase();
