@@ -27482,6 +27482,17 @@ function _cantCanasta(t){
 // =====================================================================
 // Devuelve { asignaciones, avisos }. Los avisos son filas que NO se pudieron
 // leer sin adivinar: se informan y no entran, nunca se completan a ojo.
+// EL RÓTULO DE LA COLUMNA DE FONDOS NO ES UN TICKER (Sergio, 02-dic).
+// Porvenir mandó la fila de tickers con la palabra "Portafolio" adelante:
+//   Portafolio <tab> XLY <tab> XLK <tab> ACWI ...
+// La fila se reconoce solo si TODAS las celdas parecen ticker, así que nunca
+// se encontró el encabezado y el cuadro entero salió sin una sola asignación.
+// Y "Fondo" o "Fund" eran peores: SÍ parecen ticker, entraban como una especie
+// más y corrían todas las cantidades una columna.
+// Se ignora SOLO la primera celda, SOLO si es uno de estos rótulos y SOLO si
+// las demás son todas tickers: una fila de datos nunca pasa por aquí.
+const _ROTULO_FONDO_RX = /^(PORTAFOLIOS?|PORTFOLIOS?|FONDOS?|FUNDS?|CUENTAS?|ACCOUNTS?|NOMBRES?|ESPECIES?|TICKERS?)\s*:?$/i;
+
 function _allocMatrizRVI(texto){
   const filas = String(texto||'').split(/\r?\n/)
     .map(l=>l.replace(/\s+$/,''))
@@ -27494,11 +27505,19 @@ function _allocMatrizRVI(texto){
       // separadores, para no tocar los pegados que vienen bien (Sergio, 02-oct).
       if(c.length > 1 || !c[0]) return c;
       const m = c[0].match(/^(.*?)((?:\s+(?:[-—]|[\d][\d.,]*))+)$/);
-      if(m && m[1].trim()) return [m[1].trim(), ...m[2].trim().split(/\s+/)];
+      if(m && m[1].trim()){
+        const r = [m[1].trim(), ...m[2].trim().split(/\s+/)];
+        r._despegada = true;      // el nombre se separó a ojo: ver "EN SUS MANOS 2022" abajo
+        return r;
+      }
       // La fila de encabezado con VARIOS tickers ("AAXJ BBJP") tampoco trae
       // separadores si se perdieron los tabs. Se parte solo si TODOS los
       // pedazos parecen ticker: "VOL. DIVERSIFICADA BASICA" no pasa la prueba.
       const t = c[0].split(/\s+/);
+      // "Portafolio XLY XLK" sin tabs: el rótulo deja su celda vacía, para que
+      // los tickers queden desde la columna 1, encima de sus cantidades.
+      if(t.length > 2 && _ROTULO_FONDO_RX.test(t[0]) && t.slice(1).every(x=>/^[A-Z][A-Z0-9]{0,5}$/i.test(x)))
+        return ['', ...t.slice(1)];
       if(t.length > 1 && t.every(x=>/^[A-Z][A-Z0-9]{0,5}$/i.test(x))) return t;
       return c;
     });
@@ -27513,6 +27532,9 @@ function _allocMatrizRVI(texto){
   };
 
   filas.forEach(celdas=>{
+    // El rótulo de la columna de fondos se vacía: no es un ticker.
+    if(!tickers && celdas.length > 1 && _ROTULO_FONDO_RX.test(celdas[0] || '') &&
+       esTickers(celdas.slice(1))) celdas = ['', ...celdas.slice(1)];
     const llenas = celdas.filter(Boolean);
     if(!llenas.length) return;                       // línea en blanco: separa bloques
     if(esLado(llenas)){
@@ -27532,6 +27554,14 @@ function _allocMatrizRVI(texto){
     // de tickers y sin Compra/Venta: el lado sale del UPDATE y lo confirma
     // EMSX. Exigirlo acá dejaba el cuadro sin leer (Sergio, 02-oct).
     if(!tickers) return;                             // todavía no hay encabezado
+    // "EN SUS MANOS 2022 - - 1,930 ..." sin tabs: al despegar por detrás, el
+    // 2022 del NOMBRE se iba como una cantidad más y corría todo una columna
+    // (2.022 acciones de XLY que no existen). Si una fila despegada trae MÁS
+    // valores que especies, los que sobran adelante son parte del nombre.
+    if(celdas._despegada && celdas.length - 1 > tickers.length){
+      const sobra = celdas.length - 1 - tickers.length;
+      celdas = [[celdas[0], ...celdas.slice(1, 1 + sobra)].join(' '), ...celdas.slice(1 + sobra)];
+    }
     const port = String(celdas[0]||'').trim();
     if(!port) return;
 
@@ -28292,7 +28322,13 @@ function parsearAllocMatriz(texto){
   // La cabecera es la línea con 2+ tickers y ningún número.
   let iCab = -1, especies = null;
   for(let i=0; i<lineas.length; i++){
-    const c = lineas[i].split(/\t|\s{2,}/).map(x=>x.trim()).filter(Boolean);
+    let c = lineas[i].split(/\t|\s{2,}/).map(x=>x.trim()).filter(Boolean);
+    // "Portafolio XLY XLK ...": el rótulo de la columna de fondos no es especie.
+    if(c.length > 2 && _ROTULO_FONDO_RX.test(c[0])) c = c.slice(1);
+    else if(c.length === 1){
+      const t = c[0].split(/\s+/);
+      if(t.length > 2 && _ROTULO_FONDO_RX.test(t[0])) c = t.slice(1);
+    }
     if(c.length < 2) continue;
     if(c.some(x=>/\d/.test(x))) continue;                 // trae números: no es cabecera
     if(c.every(x=>/^[A-Z]{2,6}$/.test(x.toUpperCase()))){
@@ -43081,7 +43117,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-01 21:25 UTC · v414';
+const BUILD_ID = '2026-12-02 18:20 UTC · v415';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
