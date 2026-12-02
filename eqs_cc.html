@@ -7304,8 +7304,15 @@ async function generarExcelGenericoEquity(nombreCliente, filasEquity, fileBase, 
   // `entregarReporteCliente` baja el archivo al navegador si la carpeta no
   // contesta, asi que el cliente nunca se queda sin reporte.
   if(typeof entregarReporteCliente === 'function'){
+    // LA FECHA SOLO VIAJA SI NO ES HOY (Miguel, 02-dic). Este es el único
+    // reporte que le manda la fecha al runner, y el runner la rechaza con
+    // "'str' object has no attribute 'strftime'": por eso BTG CAYMAN,
+    // FIDUASHMORE, ALIANZA VALORES y FIDUDAVIVIENDA caían SIEMPRE a Descargas.
+    // Sin fecha el runner usa la carpeta de hoy, que es la correcta. Un
+    // reporte regenerado de otro día sigue mandándola (y sigue en Descargas
+    // hasta que se corrija el runner): no se guarda en la carpeta equivocada.
     return await entregarReporteCliente(nombreArch, buffer, {
-      fecha: fileBase.fechaISO || null,
+      fecha: _fechaParaRunner(fileBase.fechaISO),
       papeleta: fileBase.papeletas || null,
     });
   }
@@ -19495,6 +19502,22 @@ async function entregarArchivo(destino, nombre, buffer, opc){
   return { ok:true, carpeta:false, mensaje:'No se pudo preparar el archivo para la carpeta.' };
 }
 
+// null si la fecha es la de hoy (o no hay); la fecha en AAAA-MM-DD si es otra.
+function _fechaParaRunner(f){
+  if(!f) return null;
+  let iso = '';
+  if(Object.prototype.toString.call(f) === '[object Date]'){
+    if(isNaN(f)) return null;
+    iso = `${f.getFullYear()}-${String(f.getMonth()+1).padStart(2,'0')}-${String(f.getDate()).padStart(2,'0')}`;
+  } else {
+    const t = String(f).trim();
+    const m = t.match(/^(\d{4})-?(\d{2})-?(\d{2})/) ;
+    const d = t.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+    iso = m ? `${m[1]}-${m[2]}-${m[3]}` : (d ? `${d[3]}-${d[2]}-${d[1]}` : t);
+  }
+  return iso === _hoyISO() ? null : iso;
+}
+
 // Los reportes que recibe el CLIENTE. Se deja con su propio nombre porque es
 // el que lleva la papeleta de bolsa de FALCOM.
 async function entregarReporteCliente(nombre, buffer, opc){
@@ -19721,14 +19744,42 @@ async function guardarCorLineasDeReporte(modulo, claveCli, loteDet, version, lot
     const n = String(t||'').match(/\d+/g);
     return (n && n.length === 1) ? String(Number(n[0])) : null;
   };
+  // EL MAESTRO SE BUSCA PRIMERO DENTRO DEL MISMO CLIENTE (Miguel, 02-dic)
+  // ---------------------------------------------------------------------
+  // Desde el 25-nov, cada vez que PROTECCIÓN operó Cesantías LP, su
+  // complementación salió con el NIT de COLFONDOS (800198644): 66 líneas el
+  // 25-nov, 6 el 27, 10 el 1-dic y 87 el 2-dic. El código de fondo de
+  // Colfondos es "CESLP" y el de Protección "CES-LP"; sin el guion son la
+  // misma llave, y estos dos índices eran de TODO el maestro, con una sola
+  // fila por llave: ganaba la última que pasara, sin mirar de quién era.
+  //
+  // Ahora cada llave guarda TODAS sus filas y se escoge así:
+  //   1. Si el cliente tiene filas propias en el maestro (su `client_book`
+  //      cabe entero en su nombre), SOLO valen las suyas. Un cliente que está
+  //      en el maestro nunca toma prestado el portafolio de otro.
+  //   2. Si no tiene ninguna propia (ANDES vive bajo "LARRAIN VIAL PP",
+  //      SKANDIA AFP bajo "FIDUCIARIA SKANDIA"), vale la llave como antes,
+  //      pero solo si no hay duda: una sola fila, o todas del mismo book.
+  //   3. Con duda no se adivina: no resuelve, y el COR frena y lo dice.
+  const _esPropio = m => { const pb = _palabras(m.client_book); return pb.length > 0 && pb.every(x => _palCli.has(x)); };
   const _maestroPorNombre = {}, _maestroPorFondo = {}, _maestroPorNumero = {};
+  let _hayPropias = false;
+  const _delMaestro = (indice, llave) => {
+    const c = indice[llave] || [];
+    if(!c.length) return null;
+    const mias = c.filter(_esPropio);
+    if(mias.length) return mias[mias.length - 1];
+    if(_hayPropias) return null;
+    return new Set(c.map(m => String(m.client_book||''))).size === 1 ? c[c.length - 1] : null;
+  };
   try{
     Object.values(_maestroDeceval||{}).forEach(m=>{
-      if(m.portafolio) _maestroPorNombre[norm(m.portafolio)] = m;
-      if(m.id_fondo)   _maestroPorFondo[norm(m.id_fondo)] = m;
+      if(m.portafolio) (_maestroPorNombre[norm(m.portafolio)] = _maestroPorNombre[norm(m.portafolio)] || []).push(m);
+      if(m.id_fondo)   (_maestroPorFondo[norm(m.id_fondo)] = _maestroPorFondo[norm(m.id_fondo)] || []).push(m);
       // --- indice por numero, solo de los books de ESTE cliente ---
       const pb = _palabras(m.client_book);
       if(!pb.length || !pb.every(x => _palCli.has(x))) return;
+      _hayPropias = true;
       const nP = _numDe(m.portafolio), nF = _numDe(m.id_fondo);
       // Si los dos nombres dicen numeros distintos, no se usa: no hay como
       // saber cual manda y adivinar aca es mandar la complementacion al
@@ -19748,13 +19799,23 @@ async function guardarCorLineasDeReporte(modulo, claveCli, loteDet, version, lot
   const _portDelMaestro = nom => {
     // nota: `especialFid` sale tal cual del maestro, marca incluida. Quien la
     // interpreta es `efParaCOR`, en un solo sitio.
-    const m = _maestroPorNombre[norm(nom)] || _maestroPorFondo[norm(nom)]
+    const m = _delMaestro(_maestroPorNombre, norm(nom)) || _delMaestro(_maestroPorFondo, norm(nom))
               || _porNumero(nom);
     if(!m || !String(m.deceval||'').trim()) return null;
     return { nombre: m.portafolio || nom, deceval: String(m.deceval),
              orion: m.codigo_orion || '', dv: m.dv || '',
              especialFid: (m.ef != null ? m.ef : ''), nit: m.nit || '' };
   };
+
+  // CLIENTE DE UN SOLO PORTAFOLIO (Miguel, 02-dic). ANDES tiene uno, con
+  // `autoPortafolio`: todo lo que opera va ahí. Funcionaba de carambola: la
+  // línea llegaba SIN nombre de portafolio y el nombre vacío "calzaba" con el
+  // único que hay. El 02-dic llegó con el book ("LV_CO") como nombre, no calzó
+  // con nada y el COR se frenó con "Sin DECEVAL: LV_CO". Ahora es regla: si la
+  // ficha dice portafolio automático y tiene UNO solo con deceval, es ese.
+  // Va de ÚLTIMO: si el nombre calza con algo, manda el nombre.
+  const _conDeceval = ports.filter(x => String(x.deceval||'').trim());
+  const _portUnico = (cfg.autoPortafolio && _conDeceval.length === 1) ? _conDeceval[0] : null;
 
   const porFolioPort = {};
   const sinPortafolio = [];
@@ -19766,7 +19827,8 @@ async function guardarCorLineasDeReporte(modulo, claveCli, loteDet, version, lot
                  ports.find(x=>String(x.deceval||'').trim() &&
                                (norm(x.nombre).includes(norm(nomPort)) ||
                                 norm(nomPort).includes(norm(x.nombre)))) ||
-                 _portDelMaestro(nomPort);
+                 _portDelMaestro(nomPort) ||
+                 _portUnico;
     if(!port || !String(port.deceval||'').trim()){
       // NO SE SALTA EN SILENCIO. Una linea que no entra al COR es una linea
       // que no se complementa en bolsa; tiene que verse.
@@ -29637,7 +29699,11 @@ async function _generarUnMacroFFMM(macro, lote, cliente, fechaReg){
   const _loteCOR = (lote||[]).map(f => ({
     ...f,
     portNombre: cfgMacro.fondo || _fondoFolioFFMM(f),
-    comisionPct: (Number(f.comisionPct) || 0) || 0.001,
+    // EN PORCENTAJE, COMO TODOS (Miguel, 02-dic). El COR escribe este número
+    // tal cual y la bolsa lee solo el número: 0,1 es 0,1%. Aquí iba 0,001 —la
+    // fracción— y la bolsa lo tomaba como 0,001%. Los demás clientes siempre
+    // lo mandaron en porcentaje (0,15 · 0,08); este era el único distinto.
+    comisionPct: (Number(f.comisionPct) || 0) || 0.1,
   }));
   // Un COR por MACROGRUPO: son cuatro clientes distintos y la muralla china
   // aplica igual que al reporte (Sergio, 22-sep).
@@ -43117,7 +43183,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-02 18:35 UTC · v416';
+const BUILD_ID = '2026-12-02 22:05 UTC · v417';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
