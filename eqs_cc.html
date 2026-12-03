@@ -3001,6 +3001,19 @@
          Las intenciones que Sergio manda cada mañana: una linea al chat de
          Bloomberg y una imagen para el correo, calcada del Excel que usaba
          (Sergio, 25-sep). -->
+    <!-- PENDIENTES DEL DÍA ANTERIOR (Sergio, 03-dic): lo que quedó sin operar
+         en el último Fidessa Trades del día anterior. Solo se lee al darle al
+         botón: no se refresca solo. -->
+    <div class="card" style="margin-top:18px;">
+      <div class="section-label" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <span>Pendientes del día anterior</span>
+        <button class="btn small purple" onclick="pendientesCargar(this)">↻ Actualizar</button>
+      </div>
+      <div class="field-note" style="margin-bottom:10px;">
+        Lo que quedó sin ejecutar (LEAVES) en el último Fidessa Trades del día anterior, sumado por cliente, especie y lado.</div>
+      <div id="pendCuerpo"><div class="field-note">Dale a <b>Actualizar</b> para verlo.</div></div>
+    </div>
+
     <div class="card" style="margin-top:18px;">
       <div class="section-label">Flujos del día</div>
       <div class="field-note" style="margin-bottom:10px;">
@@ -9714,6 +9727,88 @@ async function descargarFlujoImagen(){
   catch(e){ alert('No se pudo generar la imagen: ' + e.message); }
 }
 
+// =====================================================================
+// PENDIENTES DEL DÍA ANTERIOR (Sergio, 03-dic)
+// ---------------------------------------------------------------------
+// "Todos los días pienso qué me quedó del día anterior." El dato estaba en el
+// archivo de Fidessa Trades (LEAVES) y se botaba al cargar. Ahora se guarda,
+// y este cuadro lo suma por cliente, especie y lado.
+//
+// QUÉ DÍA: el último día, antes de hoy, en que se subió un Trades. No "ayer":
+// así el lunes muestra el viernes y después de un festivo muestra el último
+// día operado, sin calendario.
+// QUÉ CARGA: la ÚLTIMA de ese día. Todas las órdenes de una carga quedan con
+// la misma hora (`cargado_en`), así que se toma la hora más alta del día y se
+// leen solo las de esa carga. Si el último Trades se subió antes del cierre,
+// el cuadro es el de esa hora, y la hora se muestra para que se sepa.
+// LA VIGENCIA NO SE MIRA (Sergio): DAY o GTC, lo que quedó es lo que quedó.
+// LÍMITE: una orden que nunca ejecutó nada no viene en Fidessa Trades, así
+// que aquí no sale. Se dice en pantalla.
+// Solo se lee al darle al botón: nada de refresco automático.
+// =====================================================================
+function pendientesCalcular(filas){
+  const g = {};
+  (filas || []).forEach(t=>{
+    const leaves = Number(t.leaves) || 0;
+    if(!(leaves > 0)) return;
+    let cli = String(t.grupo || t.book || '').trim() || '—';
+    try{ if(typeof _dashCorto === 'function' && typeof _dashClave === 'function') cli = _dashCorto(_dashClave(cli) || cli) || cli; }catch(e){}
+    const esp = nemoCanonico(t.security, 'fidessa') || String(t.security || '').split('.')[0];
+    const k = cli + '|' + esp + '|' + t.lado;
+    const a = g[k] || (g[k] = { cliente:cli, especie:esp, lado:t.lado, pendiente:0, pedido:0, ejecutado:0, ordenes:0, limites:[] });
+    a.pendiente += leaves; a.pedido += Number(t.qty) || 0; a.ejecutado += Number(t.qty_done) || 0; a.ordenes++;
+    const px = Number(t.order_px) || 0;
+    if(a.limites.indexOf(px) < 0) a.limites.push(px);
+  });
+  return Object.values(g).sort((x,y)=> x.cliente.localeCompare(y.cliente, 'es') ||
+    (x.lado === y.lado ? 0 : (x.lado === 'Compra' ? -1 : 1)) || x.especie.localeCompare(y.especie, 'es'));
+}
+async function pendientesCargar(btn){
+  const el = document.getElementById('pendCuerpo');
+  if(!el) return;
+  if(btn) btn.disabled = true;
+  el.innerHTML = '<div class="field-note">Leyendo…</div>';
+  try{
+    const h = new Date();
+    const ini = new Date(h.getFullYear(), h.getMonth(), h.getDate(), 0,0,0).toISOString();
+    const ult = await supaFetch('fidessa_trades', `select=cargado_en&cargado_en=lt.${encodeURIComponent(ini)}&order=cargado_en.desc&limit=1`);
+    if(!ult || !ult.length){
+      el.innerHTML = '<div class="field-note">Todavía no hay un Fidessa Trades de un día anterior guardado con los pendientes. Empieza a salir desde el primer Trades que se suba con esta versión.</div>';
+      return;
+    }
+    const T = ult[0].cargado_en;
+    const filas = await supaFetchTodo('fidessa_trades',
+      `cargado_en=gte.${encodeURIComponent(T)}&cargado_en=lt.${encodeURIComponent(ini)}`);
+    pendientesPintar(pendientesCalcular(filas), T, filas.length);
+  }catch(e){
+    el.innerHTML = `<div class="field-note" style="color:var(--sell);">No se pudo leer la base: ${_esc(e && e.message || e)}</div>`;
+  }finally{
+    if(btn) btn.disabled = false;
+  }
+}
+function pendientesPintar(lista, cargadoEn, nOrdenes){
+  const el = document.getElementById('pendCuerpo');
+  if(!el) return;
+  const d = new Date(cargadoEn);
+  const dia = d.toLocaleDateString('es-CO', { timeZone:'America/Bogota', weekday:'long', day:'numeric', month:'long' });
+  const hora = d.toLocaleTimeString('es-CO', { timeZone:'America/Bogota', hour:'2-digit', minute:'2-digit' });
+  const cab = `<div class="field-note" style="margin-bottom:8px;">Último Trades del <b>${_esc(dia)}</b>, cargado a las <b>${_esc(hora)}</b> · ${nOrdenes} órdenes.</div>`;
+  if(!lista.length){
+    el.innerHTML = cab + '<div class="field-note" style="color:var(--buy);">✓ No quedó nada pendiente en ese archivo.</div>';
+    return;
+  }
+  const lim = a => { const v = a.limites.filter(x=>x > 0);
+    return !v.length ? 'mercado' : (a.limites.length === 1 ? fmtInt(v[0]) : (v.length === 1 ? fmtInt(v[0]) + ' / mercado' : fmtInt(Math.min(...v)) + ' – ' + fmtInt(Math.max(...v)))); };
+  el.innerHTML = cab + `<div class="blotter-wrap"><table><thead><tr><th>Cliente</th><th>Especie</th><th>Lado</th>
+      <th class="num">Pendiente</th><th class="num">Pedido</th><th class="num">Ejecutado</th><th class="num">Límite</th><th class="num">Órdenes</th></tr></thead><tbody>` +
+    lista.map(a=>`<tr><td><b>${_esc(a.cliente)}</b></td><td>${_esc(a.especie)}</td>
+      <td style="color:${a.lado === 'Compra' ? 'var(--buy)' : 'var(--sell)'};font-weight:600;">${a.lado}</td>
+      <td class="num" style="font-weight:700;">${fmtInt(a.pendiente)}</td><td class="num">${fmtInt(a.pedido)}</td>
+      <td class="num">${fmtInt(a.ejecutado)}</td><td class="num">${lim(a)}</td><td class="num">${a.ordenes}</td></tr>`).join('') +
+    `</tbody></table></div>
+    <div class="field-note" style="margin-top:8px;">Es la foto de ese archivo: lo que se haya ejecutado después de esa hora no está. Una orden que no ejecutó nada no viene en Fidessa Trades y por eso no sale aquí.</div>`;
+}
+
 // El correo de flujos. Hasta hoy era: copiar la imagen, abrir el correo de
 // ayer, reemplazarla y mandarla con los 32 en copia oculta. Ahora es el mismo
 // camino de los informes de RVL y RVI —`CORREO_FLUJOS` al runner con la imagen
@@ -11648,6 +11743,15 @@ async function cargarArchivoFidessa(input, tipo){
           // se va llenando al cierre. Sirve para agrupar al reportar
           // (Sergio, 13-oct).
           trailer: headers['Trailer'] ? String(row.getCell(headers['Trailer']).value || '').trim() : '',
+          // LO QUE QUEDÓ SIN OPERAR (Sergio, 03-dic). El archivo siempre trajo
+          // lo pedido (Qty), lo que falta (LEAVES), el límite (ORDER PX) y la
+          // vigencia (VALID); la app leía solo lo ejecutado y lo demás se
+          // perdía. Con esto se arma "Pendientes del día anterior". Si alguna
+          // columna no viene, queda en null: no se inventa un cero.
+          qty:     _numTrade(row, headers['Qty']),
+          leaves:  _numTrade(row, headers['LEAVES']),
+          orderPx: _numTrade(row, headers['ORDER PX']),
+          valid:   headers['VALID'] ? String(row.getCell(headers['VALID']).value || '').trim() : null,
         };
         n++;
       });
@@ -14775,6 +14879,16 @@ async function guardarEnLotesSupabase(tabla, filas, tamanoLote=200){
   return fallaron === 0;
 }
 
+// Número de una celda del archivo de Trades, o null si la columna no existe o
+// la celda no es un número. null y 0 no son lo mismo: 0 es "no queda nada".
+function _numTrade(row, col){
+  if(!col) return null;
+  const v = row.getCell(col).value;
+  if(v == null || v === '') return null;
+  const n = Number(v);
+  return isFinite(n) ? n : null;
+}
+
 async function guardarFidessaTradesSupabase(mapa){
   // El `notes` SÍ se guarda: es el fondo de CREDICORPFFMM (EQUUS ASINUS, FI
   // SMURFIT...) y sin él la columna Account salía vacía al recargar la página,
@@ -14792,6 +14906,30 @@ async function guardarFidessaTradesSupabase(mapa){
     trailer: String(t.trailer || ''),
   }));
   if(filas.length===0) return;
+  // Lo pedido, lo pendiente, el límite, la vigencia y LA HORA DE ESTA CARGA.
+  // `actualizado_en` es la hora en que la orden entró por primera vez y no se
+  // mueve al volver a subir (la tabla se guarda pisando cada orden): por eso
+  // el 30-nov parecía que Trades "no había entrado". `cargado_en` sí se mueve:
+  // es la última vez que la orden vino en un archivo, la misma para todas las
+  // de una carga, y de ahí sale cuál fue el último Trades de cada día.
+  const _cargado = new Date().toISOString();
+  const _conPend = Object.values(mapa).some(t => t.leaves != null || t.qty != null);
+  const completas = !_conPend ? null : Object.entries(mapa).map(([folioOrden, t], i) => ({
+    ...filas[i],
+    qty: t.qty == null ? null : t.qty, leaves: t.leaves == null ? null : t.leaves,
+    order_px: t.orderPx == null ? null : t.orderPx, valid: t.valid == null ? null : String(t.valid),
+    cargado_en: _cargado,
+  }));
+  if(completas){
+    try{ await guardarEnLotesSupabase('fidessa_trades', completas); return; }
+    catch(e){
+      // Falla suave: si la base no tiene las columnas nuevas, los Trades se
+      // guardan igual por el camino de siempre. Lo único que se pierde es el
+      // cuadro de pendientes, y se dice.
+      if(!/qty|leaves|order_px|valid|cargado_en/i.test(String(e && e.message))) throw e;
+      console.warn('fidessa_trades sin columnas de pendientes: se guarda sin ellas.', e && e.message);
+    }
+  }
   try{
     await guardarEnLotesSupabase('fidessa_trades', filas);
   }catch(e){
@@ -43183,7 +43321,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-02 22:05 UTC · v417';
+const BUILD_ID = '2026-12-03 13:40 UTC · v418';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
