@@ -19449,8 +19449,14 @@ let _corLineas = [];
 
 async function cargarCorLineas(){
   try{
-    _corLineas = await supaFetch('cor_lineas',
-      `fecha=eq.${_hoyISO()}&order=folio.asc&limit=5000`) || [];
+    // POR PÁGINAS, HASTA TRAERLAS TODAS (Sergio, 03-dic). Supabase devuelve
+    // máximo 1.000 filas por consulta aunque se le pida `limit=5000`, y no
+    // avisa. El 3-dic hubo 1.039 líneas de COR y las 39 de folio más alto se
+    // quedaron por fuera: a PROTECCIÓN le faltaron dos folios en el archivo.
+    // El orden lleva `clave` de desempate para que ninguna fila se repita ni
+    // se salte entre una página y la siguiente.
+    _corLineas = await supaFetchTodo('cor_lineas',
+      `fecha=eq.${_hoyISO()}&order=folio.asc,clave.asc`) || [];
     if(_corLineas.length) console.log(`COR: ${_corLineas.length} línea(s) guardadas hoy`);
   }catch(e){ console.warn('cor_lineas:', e.message); _corLineas = []; }
 }
@@ -43335,7 +43341,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-03 21:05 UTC · v419';
+const BUILD_ID = '2026-12-03 21:35 UTC · v420';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
