@@ -25774,7 +25774,46 @@ function toggleMarca(id){
   // a 0,15% y spreads a 0,10%, el último valor del selector se aplicaba a
   // todos. Ahora cada folio se queda con la que tenía cuando se marcó.
   f.comBloquePct = f.marca==='bloque' ? comisionCrucePct() : null;
+  // LAS FRACCIONES HERMANAS VAN CON ELLA (Sergio, 03-dic). Un Composite deja
+  // el bloque registrado de una vez en varios portafolios: el mismo folio, en
+  // varias fracciones. Si una es bloque, las demás también; buscarlas una por
+  // una era puro trabajo manual. Hermana = mismo folio, especie, lado y
+  // cliente: la otra punta del cruce NO se toca. Al desmarcar pasa lo mismo,
+  // para que un folio nunca quede mitad bloque y mitad pantalla.
+  const hermanas = _fraccionesHermanas(f);
+  let cambiadas = 0;
+  hermanas.forEach(h=>{
+    if(h.marca === f.marca) return;
+    h.marca = f.marca;
+    h.comBloquePct = f.comBloquePct;
+    cambiadas++;
+  });
+  if(cambiadas){
+    _avisoCortoRVL(`${f.marca==='bloque' ? 'Bloque' : 'Pantalla'}: se ` +
+      `${cambiadas===1 ? 'marcó 1 fracción más' : 'marcaron ' + cambiadas + ' fracciones más'} ` +
+      `del folio ${f.folio}`);
+  }
   renderFolios();
+}
+
+// Las demás fracciones del mismo folio para el mismo cliente y lado.
+function _fraccionesHermanas(f){
+  if(!f || f.folio == null || String(f.folio).trim() === '') return [];
+  const lim = t => String(t == null ? '' : t).trim().toUpperCase();
+  return foliosFidessa.filter(x => x !== f &&
+    lim(x.folio) === lim(f.folio) && lim(x.especie) === lim(f.especie) &&
+    lim(x.lado) === lim(f.lado) && lim(x.clientBook) === lim(f.clientBook));
+}
+
+// Mensajito corto en el toast de RVL; después vuelve a su texto de siempre.
+function _avisoCortoRVL(texto){
+  const t = document.getElementById('toastRVL');
+  if(!t) return;
+  if(t._textoBase == null) t._textoBase = t.textContent;
+  t.textContent = texto;
+  t.classList.add('show');
+  clearTimeout(t._tAviso);
+  t._tAviso = setTimeout(()=>{ t.classList.remove('show'); t.textContent = t._textoBase; }, 2600);
 }
 
 function marcarSeleccionComo(tipo){
@@ -43341,7 +43380,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-03 21:35 UTC · v420';
+const BUILD_ID = '2026-12-03 21:50 UTC · v421';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
