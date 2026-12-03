@@ -30421,8 +30421,12 @@ async function generarReporte(){
     // Al COR va LO QUE VIO EL CLIENTE: si hubo reparto, `loteDetPorv`.
     // Antes al COR le llegaba `loteDet` —el lote SIN repartir— y encima lo
     // volvía a repartir: dos desvíos sobre el mismo papel (Sergio, 23-oct).
+    // ...Y CON LA COMISIÓN QUE VIO EL CLIENTE (Sergio, 03-dic). Los pedazos del
+    // reparto manual salen de `seleccionados`, que no trae `comisionPct`, y el
+    // COR guardaba 0 en todas las líneas (5, 9, 13, 18-nov y 3-dic). El reporte
+    // usa `comUnica`; el COR ahora también.
     const nuevas = await registrarLoteRVLConCOR(cliente, loteOps, version, loteDet,
-      hayReparto ? loteDetPorv : loteDet);
+      _conComisionVista(hayReparto ? loteDetPorv : loteDet, comUnica));
     avisoLoteGenerado(cliente, loteDet, version, nuevas, 'CREDICORPCAPITAL-PORVENIR + Archivo plano');
     renderFidessaTradesPanel();
   } else if(formato === 'horz'){
@@ -31688,6 +31692,16 @@ function comisionPromedioPonderada(folios, pctDe){
   if(!bruto) return 0;
   const pct = com / bruto * 100;                       // en unidades de %
   return Math.ceil(pct * 1000 - 1e-9) / 1000;          // 3 decimales, hacia arriba
+}
+
+// Devuelve el lote con la comisión que se le mostró al cliente (la única por
+// especie+lado). Si un grupo no tiene comisión calculada, el folio conserva la
+// suya. No toca el lote original.
+function _conComisionVista(lote, comUnica){
+  return (lote||[]).map(f=>{
+    const v = comUnica ? comUnica[f.especie+'|'+f.lado] : null;
+    return (v != null && Number(v) > 0) ? { ...f, comisionPct: Number(v) } : f;
+  });
 }
 
 // Agrupa por especie+lado y devuelve la comisión única de cada grupo.
@@ -43321,7 +43335,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-03 13:40 UTC · v418';
+const BUILD_ID = '2026-12-03 21:05 UTC · v419';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
