@@ -20408,6 +20408,9 @@ function filasBODeCliente(cliente){
       // vez de 4.611 (Sergio, 16-sep).
       'NET AMOUNT': redondear(
         lado === 'COMPRA' ? gross - cost - secFee : gross + cost - secFee, 4),
+      // Para el arqueo contra la confirmación (`arqueoPlanillaBO`). No son
+      // columnas: el libro solo escribe las de `BO_COLUMNAS`.
+      _pata: 'cliente', _lado: String(h.side||''), _tipo: h.tipo || '',
     });
   });
 
@@ -20703,6 +20706,90 @@ function filasPlanillaBO(clientes){
   return { filas, resumen };
 }
 
+// =====================================================================
+// ARQUEO: LA PLANILLA DEL BO CONTRA LA CONFIRMACIÓN DEL CLIENTE (Sergio, 04-dic)
+// ---------------------------------------------------------------------
+// El 3-dic la planilla llegó al BO con dos líneas de COLFONDOS (GRID) que no
+// decían lo mismo que su Trade Confirmation: cost 173,70 en vez de 231,60 y
+// el neto corrido en USD 1.059 y USD 3.724. Hubo lío de cumplimiento.
+//
+// La Planilla COP ya se frena si la comisión no cuadra con lo reportado; la
+// del BO —la que mueve el cumplimiento— no comparaba nada. Ahora cada fila de
+// CLIENTE se mide contra la línea que quedó registrada al generar su
+// confirmación: cantidad, precio, comisión y neto, más el SEC fee recalculado.
+//
+// El registro guarda el neto SIN el SEC fee (cantidad × precio ∓ comisión),
+// así que se compara NET AMOUNT + SEC FEE contra ese número.
+//
+// Devuelve la lista de diferencias, vacía si todo cuadra. No toca las filas.
+function arqueoPlanillaBO(filas){
+  const dif = [];
+  const norm = t => String(t||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  const vig = ((typeof ultimaVersionPorLinea === 'function')
+    ? ultimaVersionPorLinea(_reportesGenerados||[]) : (_reportesGenerados||[]))
+    .filter(r=>r.modulo === 'RVI');
+  const usadas = new Set();
+  const usd = v => (Number(v)||0).toLocaleString('es-CO', {minimumFractionDigits:2, maximumFractionDigits:2});
+  (filas||[]).filter(f=>f && f._pata === 'cliente').forEach(f=>{
+    const qty = Number(f['VLR/NM'])||0, px = Number(f['PL'])||0;
+    const cost = Number(f['COST'])||0, sec = Number(f['SEC FEE'])||0, net = Number(f['NET AMOUNT'])||0;
+    const quien = `${f['CLIENTE']} · ${f['PORTFOLIO'] || 'sin portafolio'} · ${f['NEMO']} ${qty.toLocaleString('es-CO')}`;
+    const base = String(f['NEMO']||'').toUpperCase() + '|' + f._lado + (f['PORTFOLIO'] ? '#' + f['PORTFOLIO'] : '');
+    const esLlave = k => k === base || (k.startsWith(base + '·') && /^\d+$/.test(k.slice(base.length + 1)));
+    const cli = norm(f['CLIENTE']);
+    let cands = vig.filter(r=> esLlave(String(r.parent_order_id||'')) && !usadas.has(r));
+    const delCliente = cands.filter(r=>{ const c = norm(r.cliente); return c === cli || c.includes(cli) || cli.includes(c); });
+    if(delCliente.length) cands = delCliente;
+    // Dos líneas de la misma especie al mismo portafolio: cada una busca la
+    // suya, primero por cantidad y comisión.
+    const rep = cands.find(r=> Math.abs((Number(r.cantidad)||0) - qty) < 0.5 &&
+                                Math.abs((Number(r.comision)||0) - cost) <= 0.01)
+             || cands.find(r=> Math.abs((Number(r.cantidad)||0) - qty) < 0.5)
+             || cands[0];
+    if(!rep){
+      dif.push(`${quien}: no tiene confirmación registrada hoy.`);
+      return;
+    }
+    usadas.add(rep);
+    const dosDec = (typeof usaDosDecimalesRVI === 'function') && usaDosDecimalesRVI(f['CLIENTE']);
+    const rq = Number(rep.cantidad)||0, rpx = Number(rep.precio)||0, rc = Number(rep.comision)||0;
+    if(Math.abs(rq - qty) >= 0.5)
+      dif.push(`${quien}: CANTIDAD — confirmación ${rq.toLocaleString('es-CO')} · planilla ${qty.toLocaleString('es-CO')}`);
+    if(Math.abs(rpx - px) > (dosDec ? 0.0101 : 0.000001))
+      dif.push(`${quien}: PRECIO — confirmación ${rpx} · planilla ${px}`);
+    if(Math.abs(rc - cost) > 0.01)
+      dif.push(`${quien}: COMISIÓN — confirmación USD ${usd(rc)} · planilla USD ${usd(cost)}`);
+    // SEC fee: no viaja en el registro, pero tiene una sola regla.
+    if(typeof secFeeRVI === 'function'){
+      const esperado = redondear(Number(secFeeRVI(f._tipo, f._lado, Number(f['GROSS AMOUNT'])||0, f['ISIN'])) || 0, 2);
+      if(Math.abs(esperado - sec) > 0.011)
+        dif.push(`${quien}: SEC FEE — debería ser USD ${usd(esperado)} · planilla USD ${usd(sec)}`);
+    }
+    if(!dosDec && rep.neto != null){
+      const rn = Number(rep.neto)||0;
+      if(Math.abs(rn - (net + sec)) > 0.02)
+        dif.push(`${quien}: NETO — confirmación USD ${usd(rn - sec)} · planilla USD ${usd(net)}`);
+    }
+  });
+  return dif;
+}
+
+// Si la planilla no cuadra con lo confirmado, se dice ANTES de que salga, y
+// sale solo si quien la genera lo decide viendo la diferencia.
+function _planillaBOCuadra(filas){
+  let dif = [];
+  try{ dif = arqueoPlanillaBO(filas); }
+  catch(e){ console.warn('Arqueo de la planilla del BO:', e.message); return true; }
+  if(!dif.length) return true;
+  return confirm(
+    '⚠ LA PLANILLA NO CUADRA CON LO QUE SE LE CONFIRMÓ AL CLIENTE\n\n' +
+    dif.slice(0, 12).map(d=>'• ' + d).join('\n') +
+    (dif.length > 12 ? `\n… y ${dif.length - 12} más.` : '') +
+    '\n\nCon esta planilla el Back Office cumple. Si se corrigió una operación ' +
+    'después de reportarla, hay que generar de nuevo la Trade Confirmation.\n\n' +
+    'Aceptar = sacar la planilla ASÍ, sabiendo la diferencia.\nCancelar = no sacarla y revisar.');
+}
+
 // TODOS los clientes de RVI reportados hoy, sin mirar lo que esté marcado en
 // las fichas. El correo usa esto y no la selección: marcar tres de cinco y
 // darle enviar le mandaría al BO una planilla incompleta sin que nada lo
@@ -20757,6 +20844,7 @@ async function descargarPlanillaBO(clientes){
     alert('No se encontraron operaciones de esos clientes en el histórico de hoy.');
     return;
   }
+  if(!_planillaBOCuadra(filas)) return;
   const wb = await _libroPlanillaBO(filas);
   const buf = await wb.xlsx.writeBuffer();
   await entregarArchivoInterno(_nombrePlanillaBO(), buf);
@@ -20781,6 +20869,7 @@ async function correoPlanillaBO(btn){
   const clientes = clientesRVIdeHoy();
   const { filas } = filasPlanillaBO(clientes);
   if(!filas.length){ alert('No hay operaciones de RVI ni de RFI de hoy para la planilla.'); return; }
+  if(!_planillaBOCuadra(filas)) return;
   try{
     const wb = await _libroPlanillaBO(filas);
     await pedirAlPC('CORREO_PLANILLA', btn, null, 90, {
@@ -37508,6 +37597,23 @@ function guardarEdicionRVI(){
   // para todo lo que no fuera UCITS, y un ADR se cobra a 0,005.
   h.ccsi = comisionPataRVI(h.broker, nuevoTipo, h.qty, nuevoPrice, h.isin);
 
+  // YA SE LE CONFIRMÓ AL CLIENTE (Sergio, 04-dic). Corregir acá cambia lo que
+  // va a la planilla del BO, pero la Trade Confirmation que el cliente tiene
+  // sigue diciendo lo de antes. Se avisa en el momento; y mientras no se
+  // genere de nuevo, la planilla lo va a mostrar al sacarla.
+  try{
+    const _yaRep = (_reportesGenerados||[]).some(r=> r.modulo === 'RVI' &&
+      String(r.especie||'').toUpperCase() === String(h.symbol||'').toUpperCase() &&
+      String(r.lado||'') === String(h.side||'') &&
+      (!h.account || String(r.portafolios||'') === String(h.account)));
+    if(_yaRep){
+      alert('⚠ Esta operación YA se le confirmó al cliente.\n\n' +
+            `${h.cliente} · ${h.symbol} ${Number(h.qty).toLocaleString('es-CO')}\n\n` +
+            'La corrección cambia la planilla del Back Office, pero la Trade Confirmation ' +
+            'que tiene el cliente no. Genera de nuevo la Trade Confirmation para que las dos ' +
+            'digan lo mismo; mientras tanto la planilla va a avisar la diferencia.');
+    }
+  }catch(e){ console.warn('Aviso de operación ya reportada:', e.message); }
   renderHistorial();
   cerrarEdicionRVI();
   const t=document.getElementById('toastRVI');
@@ -43380,7 +43486,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-03 21:50 UTC · v421';
+const BUILD_ID = '2026-12-04 16:45 UTC · v422';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
