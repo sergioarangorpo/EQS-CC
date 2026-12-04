@@ -25709,7 +25709,7 @@ function renderFolios(){
         <td class="num">${fmtRate(f.precio)}</td>
         <td class="mono-id">${f.clientBook||'—'}</td>
         <td class="mono-id">${f.parentOrderId||'—'}</td>
-        <td><button class="tag-btn ${f.marca==='bloque'?'active-bloque':'active-pantalla'}" onclick="event.stopPropagation();toggleMarca(${f.id})">${f.marca==='bloque'?'Bloque':'Pantalla'}</button></td>
+        <td><button class="tag-btn ${f.marca==='bloque'?'active-bloque':'active-pantalla'}" onclick="event.stopPropagation();toggleMarca(${f.id})">${f.marca==='bloque'?'Bloque':'Pantalla'}</button>${_chipCumplFolio(f)}</td>
       </tr>`;
     }).join('');
   }
@@ -25882,6 +25882,81 @@ function toggleMarca(id){
       `${cambiadas===1 ? 'marcó 1 fracción más' : 'marcaron ' + cambiadas + ' fracciones más'} ` +
       `del folio ${f.folio}`);
   }
+  renderFolios();
+}
+
+// =====================================================================
+// CUMPLIMIENTO POR FOLIO — COLFONDOS (Sergio, 04-dic)
+// ---------------------------------------------------------------------
+// COLFONDOS operó UNA línea de 221.500 ISA: un folio de 221.280 (bloque) que
+// cumple en T+1 y 220 acciones que cumplen en T+2. En Trades y en EMSX es una
+// sola orden, y el cumplimiento se guardaba POR ORDEN: la segunda fecha
+// pisaba la primera y el archivo salía con una sola línea y una sola fecha.
+//
+// Ahora un folio puede llevar SU cumplimiento (`fechaCumPropia`). El botón
+// T+n al lado de Bloque/Pantalla lo va rotando: T+0, T+1, T+2, T+3 y de
+// vuelta a "el de la orden". Las fracciones hermanas van con él. El archivo
+// de COLFONDOS saca una línea por cada cumplimiento distinto de la orden.
+//
+// Solo COLFONDOS (pedido expreso). Un folio sin fecha propia se comporta
+// exactamente como siempre.
+function _esFormatoColfondos(){
+  try{
+    const el = document.getElementById('filtroCliente');
+    const cfg = el && el.value ? getClienteDB(el.value) : null;
+    return !!(cfg && cfg.formatoReporte === 'colfondos');
+  }catch(e){ return false; }
+}
+
+// Días hábiles entre el registro y una fecha de cumplimiento (null si no se puede).
+function _tMasDeFecha(cumISO){
+  const elReg = document.getElementById('fechaRegistro');
+  const reg = elReg ? elReg.value : '';
+  if(!cumISO || !reg) return null;
+  const a = parseFechaLocal(reg), b = parseFechaLocal(cumISO);
+  if(!a || !b || b < a) return null;
+  let n = 0; const d = new Date(a);
+  while(_isoLocal(d) !== _isoLocal(b)){
+    d.setDate(d.getDate() + 1);
+    if(esHabil(d, 'CO')) n++;
+    if(n > 30) return null;
+  }
+  return n;
+}
+
+function _chipCumplFolio(f){
+  if(!_esFormatoColfondos()) return '';
+  const propia = f.fechaCumPropia || '';
+  const efectiva = propia || _cumplDeOrden(f.parentOrderId);
+  const n = _tMasDeFecha(efectiva);
+  const txt = n == null ? 'T+?' : 'T+' + n;
+  const estilo = propia
+    ? 'background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700;'
+    : '';
+  const tit = propia
+    ? `Cumplimiento propio de este folio: ${fmtFechaCorta(propia)}. Clic para cambiarlo.`
+    : `Cumple con su orden${efectiva ? ' (' + fmtFechaCorta(efectiva) + ')' : ''}. Clic para darle un cumplimiento distinto a este folio.`;
+  return ` <button class="tag-btn active-pantalla" style="margin-left:4px;${estilo}" title="${tit}" ` +
+         `onclick="event.stopPropagation();rotarCumplFolio(${f.id})">${txt}</button>`;
+}
+
+function rotarCumplFolio(id){
+  const f = foliosFidessa.find(x=>x.id===id);
+  if(!f) return;
+  const elReg = document.getElementById('fechaRegistro');
+  const reg = elReg && elReg.value ? parseFechaLocal(elReg.value) : null;
+  if(!reg){ alert('Falta la fecha de registro.'); return; }
+  // Sin fecha propia → T+0 → T+1 → T+2 → T+3 → sin fecha propia.
+  const actual = f.fechaCumPropia ? _tMasDeFecha(f.fechaCumPropia) : null;
+  const sig = !f.fechaCumPropia ? 0 : (actual == null || actual >= 3 ? null : actual + 1);
+  const nueva = sig == null ? null
+    : _isoLocal(sig === 0 ? reg : sumarDiasHabiles(reg, sig, 'CO'));
+  const grupo = [f].concat(_fraccionesHermanas(f));
+  grupo.forEach(x=>{ if(nueva) x.fechaCumPropia = nueva; else delete x.fechaCumPropia; });
+  _avisoCortoRVL(nueva
+    ? `Folio ${f.folio}: cumple T+${sig} (${fmtFechaCorta(nueva)})` +
+      (grupo.length > 1 ? ` · ${grupo.length} fracciones` : '')
+    : `Folio ${f.folio}: vuelve al cumplimiento de su orden`);
   renderFolios();
 }
 
@@ -30331,7 +30406,10 @@ async function generarReporte(){
       // Especie y lado POR FOLIO (PROTECCIÓN reporta varias especies en un lote);
       // cae a la especie/lado del filtro solo si el folio no la trae.
       especie: f.especie || especie, lado: f.lado || lado,
-      cantidad: f.cantidad, precio: f.precio, marca: f.marca, fechaReg, fechaCum,
+      cantidad: f.cantidad, precio: f.precio, marca: f.marca, fechaReg,
+      // El cumplimiento propio del folio manda sobre el del panel (COLFONDOS,
+      // 04-dic). Sin fecha propia es el de siempre.
+      fechaCum: f.fechaCumPropia || fechaCum,
       clientBook: f.clientBook, parentOrderId: f.parentOrderId,
       // Campos que PROTECCIÓN necesita: el portafolio del propio folio (no hay
       // asignación manual), la posición dentro del TCN, el ORD_NUM y la
@@ -33636,7 +33714,10 @@ async function generarReporteColfondos(cliente, loteOps, loteDet, clavesUnif){
     // arriba no cambia.
     const _unir = !!(clavesUnif && clavesUnif.has(_colfClaveUnif(op)));
     const _oid = _unir ? '' : String(op.parentOrderId || f.parentOrderId || '');
-    const k = _oid + '|' + op.portafolio.id + '|' + f.especie + '|' + f.lado;
+    // ...y por CUMPLIMIENTO (04-dic): una orden con folios que cumplen en
+    // fechas distintas sale en una línea por fecha. Con una sola fecha la
+    // clave agrupa exactamente igual que antes.
+    const k = _oid + '|' + op.portafolio.id + '|' + f.especie + '|' + f.lado + '|' + String(f.fechaCum||'');
     const a = acum.get(k) || { portafolio:op.portafolio, especie:f.especie, lado:f.lado,
                                cantidad:0, bruto:0, com:0, iva:0, neto:0,
                                fechaReg:f.fechaReg, fechaCum:f.fechaCum };
@@ -43486,7 +43567,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 16:45 UTC · v422';
+const BUILD_ID = '2026-12-04 17:35 UTC · v423';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
