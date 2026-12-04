@@ -853,7 +853,6 @@
     <button data-mod="RVI"     onclick="switchModule('RVI')"     class="">RVI</button>
     <button data-mod="RFI"     onclick="switchModule('RFI')">RFI</button>
     <button data-mod="Reportes" onclick="switchModule('Reportes')" class="">Reportes</button>
-    <button data-mod="Arqueo" onclick="switchModule('Arqueo')" class="">Arqueo diario</button>
     <button data-mod="Presupuesto" onclick="switchModule('Presupuesto')" class="">Ejecución Presupuestal</button>
     <button data-mod="Maestros" onclick="switchModule('Maestros')" class="">Maestros</button>
     <button data-mod="Herramientas" onclick="switchModule('Herramientas')" class="">Herramientas</button>
@@ -3076,6 +3075,49 @@
       </div>
     </div>
 
+    <!-- ===== ARQUEOS (Sergio, 04-dic) =====
+         El Arqueo diario dejó de ser pestaña de arriba y vive aquí, junto al
+         arqueo de folios contra ORIÓN que pidió Miguel. Los ids de adentro son
+         los de siempre: la lógica del Arqueo diario no cambió. -->
+    <div class="card" style="margin-top:18px;">
+      <div class="section-label" style="display:flex;align-items:center;justify-content:flex-start;gap:8px;flex-wrap:wrap;">
+        <span style="margin-right:8px;">Arqueos</span>
+        <button class="btn small purple" id="arqTabBtn-fidessa" onclick="arqueosTab('fidessa')">Fidessa Trades vs Folios</button>
+        <button class="btn small ghost" id="arqTabBtn-orion" onclick="arqueosTab('orion')">Folios vs Orión</button>
+      </div>
+
+      <div id="arqTab-fidessa">
+        <div class="field-note" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+          <span>Lo que Fidessa Trades da por ejecutado contra lo que hay en mercado (Folios).</span>
+          <span style="display:flex;gap:8px;">
+            <button class="btn small ghost" onclick="arqueoCargar()">↻ Actualizar</button>
+            <button class="btn small" onclick="arqueoExcel()">⬇ Excel</button>
+          </span>
+        </div>
+        <div style="margin:0 0 14px;padding:12px 14px;border:1px solid var(--border,#2a3142);border-radius:8px;display:flex;gap:18px;align-items:flex-end;flex-wrap:wrap;">
+          <label class="field-note" style="display:block;">Fidessa Trades<br><input type="file" id="arqFileTrades" accept=".xlsx" style="font-size:12px;"></label>
+          <label class="field-note" style="display:block;">Fidessa Folios<br><input type="file" id="arqFileFolios" accept=".xlsx" style="font-size:12px;"></label>
+          <button class="btn small" onclick="arqueoProcesar()">Procesar los dos</button>
+          <span id="arqueoCargaStatus" class="field-note">Sube los dos archivos descargados a la misma hora. Es la misma carga de RVL: reemplaza la data del día en toda la app.</span>
+        </div>
+        <div id="arqueoBody"><div class="field-note">Dale a <b>Actualizar</b> para verlo.</div></div>
+      </div>
+
+      <div id="arqTab-orion" style="display:none;">
+        <div class="field-note" style="margin-bottom:10px;">
+          Los folios que el Back Office adjudicó en ORIÓN contra lo que se le reportó a cada cliente (las líneas del COR).
+          Se revisa en T+1: hoy se carga el archivo de ayer.</div>
+        <div style="margin:0 0 14px;padding:12px 14px;border:1px solid var(--border,#2a3142);border-radius:8px;display:flex;gap:18px;align-items:flex-end;flex-wrap:wrap;">
+          <label class="field-note" style="display:block;">Fecha de los folios<br><input type="date" id="orionFecha" style="font-size:12px;"></label>
+          <label class="field-note" style="display:block;">Archivo de ORIÓN (.xlsx)<br><input type="file" id="orionFile" accept=".xlsx" style="font-size:12px;"></label>
+          <button class="btn small purple" onclick="orionArquear()">Arquear</button>
+          <button class="btn small" id="orionBtnExcel" onclick="orionExcel()" style="display:none;">⬇ Diferencias</button>
+          <span id="orionStatus" class="field-note"></span>
+        </div>
+        <div id="orionBody"></div>
+      </div>
+    </div>
+
   </div>
 
   <!-- ===== INFORME DIARIO DE MERCADO ===== -->
@@ -3233,23 +3275,6 @@
   </div>
 
   <!-- ===== ARQUEO DIARIO (30-nov) ===== -->
-  <div id="mod-Arqueo" class="mod-section">
-    <div class="section-label" style="margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-      <span>Arqueo diario · lo que Fidessa Trades da por ejecutado contra lo que hay en mercado (Folios)</span>
-      <span style="display:flex;gap:8px;">
-        <button class="btn small ghost" onclick="arqueoCargar()">↻ Actualizar</button>
-        <button class="btn small" onclick="arqueoExcel()">⬇ Excel</button>
-      </span>
-    </div>
-    <div style="margin:0 24px 14px;padding:12px 14px;border:1px solid var(--border,#2a3142);border-radius:8px;display:flex;gap:18px;align-items:flex-end;flex-wrap:wrap;">
-      <label class="field-note" style="display:block;">Fidessa Trades<br><input type="file" id="arqFileTrades" accept=".xlsx" style="font-size:12px;"></label>
-      <label class="field-note" style="display:block;">Fidessa Folios<br><input type="file" id="arqFileFolios" accept=".xlsx" style="font-size:12px;"></label>
-      <button class="btn small" onclick="arqueoProcesar()">Procesar los dos</button>
-      <span id="arqueoCargaStatus" class="field-note">Sube los dos archivos descargados a la misma hora. Es la misma carga de RVL: reemplaza la data del día en toda la app.</span>
-    </div>
-    <div id="arqueoBody" style="margin:0 24px 32px;"><div class="field-note">Cargando…</div></div>
-  </div>
-
   <div id="mod-Reportes" class="mod-section">
     <div class="section-label" style="margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
       <span>Reportes generados hoy</span>
@@ -3415,6 +3440,13 @@ const MARKET_LABELS = {
 };
 
 function switchModule(mod) {
+  // El Arqueo diario ahora vive en Herramientas → Arqueos (04-dic). Quien
+  // todavía llame a la pestaña vieja llega al mismo lugar.
+  if(mod === 'Arqueo'){
+    switchModule('Herramientas');
+    if(typeof arqueosTab === 'function') arqueosTab('fidessa');
+    return;
+  }
   document.querySelectorAll('.mod-section').forEach(el => {
     el.classList.toggle('active', el.id === 'mod-' + mod);
   });
@@ -3427,7 +3459,6 @@ function switchModule(mod) {
   if(mod === 'CierreRVI' && typeof cargarCierreRVI === 'function') cargarCierreRVI();
   if(mod === 'Research' && typeof rshCargar === 'function') rshCargar();
   if(mod === 'Presupuesto' && typeof cargarPresupuesto === 'function') cargarPresupuesto();
-  if(mod === 'Arqueo' && typeof arqueoCargar === 'function') arqueoCargar();
   // El dashboard se recalcula al entrar: lee de los otros módulos, así que
   // tiene que estar fresco cada vez.
   if(mod === 'Dashboard' && typeof renderDashboard === 'function') renderDashboard();
@@ -15278,6 +15309,332 @@ async function arqueoExcel(){
   const buf = await wb.xlsx.writeBuffer();
   const url = URL.createObjectURL(new Blob([buf], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   const a = document.createElement('a'); a.href = url; a.download = `Arqueo_diario_${_hoyISO().replace(/-/g,'')}.xlsx`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url), 2000);
+}
+
+// =====================================================================
+// SUBMÓDULO ARQUEOS (Herramientas) — pestañas
+// =====================================================================
+let _arqueoYaCargado = false;
+function arqueosTab(cual){
+  ['fidessa','orion'].forEach(k=>{
+    const t = document.getElementById('arqTab-' + k), b = document.getElementById('arqTabBtn-' + k);
+    if(t) t.style.display = (k === cual) ? '' : 'none';
+    if(b){ b.classList.toggle('purple', k === cual); b.classList.toggle('ghost', k !== cual); }
+  });
+  if(cual === 'fidessa' && !_arqueoYaCargado && typeof arqueoCargar === 'function'){
+    _arqueoYaCargado = true; arqueoCargar();
+  }
+  if(cual === 'orion'){
+    const f = document.getElementById('orionFecha');
+    if(f && !f.value) f.value = _diaHabilAnteriorISO(new Date());
+  }
+}
+function _diaHabilAnteriorISO(d){
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  do { x.setDate(x.getDate() - 1); } while(!esHabil(x, 'CO'));
+  return _isoLocal(x);
+}
+
+// =====================================================================
+// ARQUEO DE FOLIOS CONTRA ORIÓN (Miguel y Sergio, 04-dic)
+// ---------------------------------------------------------------------
+// En T+1 el Back Office ya adjudicó en ORIÓN cada folio de RVL. Si un folio
+// quedó mal (otro portafolio, otra cantidad, comisión, IVA) hay que verlo
+// ANTES del cumplimiento en T+2. Miguel baja el archivo de ORIÓN del día
+// anterior y la app lo compara contra lo que se le reportó a cada cliente.
+//
+// TRES NIVELES, de arriba hacia abajo, y los tres corren siempre:
+//   1. CLIENTE · especie · lado — Fidessa Trades (lo que el cliente ordenó y
+//      se ejecutó) contra la suma de ORIÓN de sus códigos.
+//   2. FOLIO · lado — lo que se reportó (COR) contra ORIÓN: el folio está,
+//      tiene la misma cantidad y el mismo precio.
+//   3. PORTAFOLIO dentro del folio — código de cliente, cantidad, comisión e
+//      IVA. Aquí salen el cliente cruzado y la comisión o el IVA mal.
+// El total del nivel 1 solo no alcanza: un portafolio equivocado dentro del
+// mismo cliente, o una comisión mal, no mueven ese total.
+//
+// LO QUE ENSEÑÓ EL ARCHIVO DEL 3-DIC:
+//   · En ORIÓN no hay código de corredor "JAJ". Los clientes del exterior
+//     de Juan Antonio se adjudican a CREDICORP CAPITAL COLOMBIA bajo otros
+//     corredores (JDA, JRP, AC7), revueltos con otras mesas. No se pueden
+//     arquear por cliente, así que el filtro NO es por corredor sino por
+//     CLIENTE: entra todo lo que ORIÓN le adjudicó a un código nuestro (los
+//     del COR y los del Maestro de decevales), con el corredor que sea. Así
+//     MMU entra solo el día que exista.
+//   · Por la misma razón el nivel 2 se mide contra lo REPORTADO y no contra
+//     el archivo crudo de Folios: ahí vienen repartos con el lado al revés
+//     (las compras de Protección traen el reparto como venta) y contrapartes.
+//
+// SOLO LECTURA: no escribe nada en la base ni toca reportes o el COR.
+// =====================================================================
+let _orion = null;
+const ORION_CODIGO_CREDICORP = '860068182';   // posición propia / puente del exterior: no es un cliente nuestro
+const _orionFolio9 = v => { const d = String(v == null ? '' : v).replace(/\D/g, ''); return d ? String(Number(d.slice(-9))) : ''; };
+const _orionCodigo = v => String(v == null ? '' : v).trim().split(/\s+/)[0].replace(/^0+(?=\d)/, '');
+const _orionNorm = t => String(t || '').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(w => w && !['AFP','SA','S','A','DE','LA','EL','Y'].includes(w)).join('');
+const _orionEsRV = desc => /^(AO\b|A\.O\.|APF\b|ETF\b|ACCIONES\b|ACC\b|PFD\b)/i.test(String(desc || '').trim());
+
+// Lee el Excel de ORIÓN: dos bloques (COMPRA y VENTA) con encabezado arriba.
+// Devuelve una fila por línea adjudicada.
+async function orionLeerArchivo(buffer){
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  const ws = wb.worksheets[0];
+  if(!ws) throw new Error('El archivo no tiene hojas.');
+  const val = c => { const v = c && c.value; if(v && typeof v === 'object'){ if('result' in v) return v.result; if(v.richText) return v.richText.map(t=>t.text).join(''); } return v; };
+  let col = null, lado = null; const filas = [];
+  ws.eachRow({ includeEmpty:false }, (row) => {
+    const v = []; for(let i = 1; i <= Math.max(15, row.cellCount); i++) v.push(val(row.getCell(i)));
+    const txt = v.map(x => String(x == null ? '' : x).trim());
+    if(!col && txt.some(t => /^folio$/i.test(t))){
+      col = {}; txt.forEach((t,i)=>{ const k = _orionNorm(t); if(k) col[k] = i; });
+      return;
+    }
+    if(!col) return;
+    const llenas = txt.filter(Boolean);
+    if(llenas.length === 1 && /^(COMPRA|VENTA)$/i.test(llenas[0])){ lado = llenas[0].toUpperCase() === 'COMPRA' ? 'C' : 'V'; return; }
+    const g = k => { const i = col[k]; return i == null ? null : v[i]; };
+    const folio = _orionFolio9(g('FOLIO'));
+    if(!folio || !lado) return;
+    const num = x => { const n = Number(String(x == null ? '' : x).replace(/,/g, '')); return Number.isFinite(n) ? n : 0; };
+    filas.push({ folio, lado, desc:String(g('DESCRIPCION') || '').trim(),
+      codigo:_orionCodigo(g('CODIGOCLIENTE')), nombre:String(g('CLIENTE') || '').trim(),
+      cantidad:num(g('CANTIDADVNOMINAL')), precio:num(g('PRECIO')), valor:num(g('VALOR')),
+      comision:num(g('COMISION')), iva:num(g('IVACOMISION')), neto:num(g('VALORNETO')),
+      corredor:String(g('CORREDOR') || '').trim() });
+  });
+  if(!col) throw new Error('No encontré el encabezado (Folio, Descripcion, Codigo Cliente…). ¿Es el archivo de operaciones de ORIÓN?');
+  return filas;
+}
+
+// El cálculo, sin pantalla: { porCliente, porFolio, porPortafolio, sinMapear, resumen }.
+// cor: líneas de cor_lineas del día. trades: fidessa_trades del día.
+// codigosMaestro: Map código ORIÓN -> nombre (del Maestro de decevales).
+function orionArqueoCalcular(orion, cor, trades, codigosMaestro){
+  const ivaDe = dec => { const n = Number(dec); return (Number.isFinite(n) && IVA_RVL_POR_DECEVAL.has(n)) ? IVA_RVL_POR_DECEVAL.get(n) : null; };
+  const esp = v => nemoCanonico(v, 'fidessa') || String(v || '').split('.')[0];
+  // --- lo reportado, por folio + lado + código ---
+  const R = new Map(), clienteDeCodigo = new Map();
+  (cor || []).forEach(l=>{
+    const folio = _orionFolio9(l.folio), lado = l.cv === 'V' ? 'V' : 'C', codigo = _orionCodigo(l.col_cliente);
+    if(!folio || !codigo) return;
+    const k = folio + '|' + lado + '|' + codigo;
+    const q = Number(l.cantidad_fraccion) || 0, px = Number(l.precio) || 0, pct = Number(l.comision) || 0;
+    const a = R.get(k) || { folio, lado, codigo, cliente:l.cliente, especie:nemoCanonico(l.nemotecnico) || l.nemotecnico,
+                            deceval:l.deceval, cantidad:0, bruto:0, comision:0, iva:0, ivaSabe:true, precio:px };
+    const com = q * px * pct / 100, lleva = ivaDe(l.deceval);
+    a.cantidad += q; a.bruto += q * px; a.comision += com;
+    if(lleva === null) a.ivaSabe = false; else a.iva += lleva ? com * 0.19 : 0;
+    R.set(k, a);
+    if(!clienteDeCodigo.has(codigo)) clienteDeCodigo.set(codigo, l.cliente);
+  });
+  const nuestros = new Set([...clienteDeCodigo.keys()]);
+  (codigosMaestro || new Map()).forEach((n, c)=>{ if(c && c !== ORION_CODIGO_CREDICORP) nuestros.add(c); });
+  const foliosRep = new Set([...R.values()].map(a=>a.folio + '|' + a.lado));
+  // --- ORIÓN: lo que es nuestro (código nuestro o folio que reportamos) ---
+  const O = new Map(), especieDeDesc = new Map();
+  (orion || []).forEach(o=>{
+    const nuestro = (nuestros.has(o.codigo) && o.codigo !== ORION_CODIGO_CREDICORP && _orionEsRV(o.desc))
+                 || foliosRep.has(o.folio + '|' + o.lado);
+    if(!nuestro) return;
+    const k = o.folio + '|' + o.lado + '|' + o.codigo;
+    const a = O.get(k) || { folio:o.folio, lado:o.lado, codigo:o.codigo, nombre:o.nombre, desc:o.desc, corredor:o.corredor,
+                            cantidad:0, valor:0, comision:0, iva:0, precio:o.precio };
+    a.cantidad += o.cantidad; a.valor += o.valor; a.comision += o.comision; a.iva += o.iva;
+    O.set(k, a);
+  });
+  // La especie de las líneas de ORIÓN sale del folio reportado; si no, de lo
+  // que la misma descripción significó en otro folio del día.
+  O.forEach(o=>{ const r = [...R.values()].find(x=>x.folio === o.folio && x.lado === o.lado); if(r) especieDeDesc.set(o.desc, r.especie); });
+  const especieO = o => { const r = R.get(o.folio + '|' + o.lado + '|' + o.codigo); return r ? r.especie : (especieDeDesc.get(o.desc) || o.desc); };
+  const clienteO = o => clienteDeCodigo.get(o.codigo) || (codigosMaestro && codigosMaestro.get(o.codigo)) || o.nombre;
+  const ladoTxt = l => l === 'C' ? 'Compra' : 'Venta';
+
+  // --- NIVEL 3: portafolio dentro del folio ---
+  const porPortafolio = [];
+  const claves = new Set([...R.keys(), ...O.keys()]);
+  claves.forEach(k=>{
+    const r = R.get(k), o = O.get(k), base = r || o;
+    const fila = { folio:base.folio, lado:ladoTxt(base.lado), codigo:base.codigo,
+      cliente: r ? r.cliente : clienteO(o), portafolio: o ? o.nombre : '', especie: r ? r.especie : especieO(o),
+      corredor: o ? o.corredor : '', repCant: r ? r.cantidad : 0, oriCant: o ? o.cantidad : 0,
+      repCom: r ? r.comision : 0, oriCom: o ? o.comision : 0, repIva: r ? (r.ivaSabe ? r.iva : null) : null, oriIva: o ? o.iva : 0,
+      repPx: r ? r.precio : 0, oriPx: o ? o.precio : 0, problemas:[] };
+    if(!o) fila.problemas.push('Falta en ORIÓN');
+    else if(!r) fila.problemas.push('Sobra en ORIÓN (no se reportó)');
+    else {
+      if(Math.abs(r.cantidad - o.cantidad) >= 0.5) fila.problemas.push('Cantidad');
+      if(Math.abs(r.precio - o.precio) > 0.005) fila.problemas.push('Precio');
+      if(Math.abs(r.comision - o.comision) > 1) fila.problemas.push('Comisión');
+      if(r.ivaSabe){
+        if(r.iva > 1 && o.iva < 0.5) fila.problemas.push('IVA faltante');
+        else if(r.iva < 0.5 && o.iva > 0.5) fila.problemas.push('IVA sobrante');
+        else if(Math.abs(r.iva - o.iva) > 1) fila.problemas.push('IVA');
+      }
+    }
+    porPortafolio.push(fila);
+  });
+  // Cliente cruzado: en un folio+lado sobra un código y falta otro por la
+  // misma cantidad. Se marca así en vez de "falta" + "sobra".
+  const grupoFL = {};
+  porPortafolio.forEach(f=>{ (grupoFL[f.folio + '|' + f.lado] = grupoFL[f.folio + '|' + f.lado] || []).push(f); });
+  Object.values(grupoFL).forEach(g=>{
+    const faltan = g.filter(f=>f.problemas[0] === 'Falta en ORIÓN'), sobran = g.filter(f=>/^Sobra/.test(f.problemas[0] || ''));
+    faltan.forEach(fa=>{
+      const so = sobran.find(s=>!s._usado && Math.abs(s.oriCant - fa.repCant) < 0.5);
+      if(so){ so._usado = true; fa.problemas = ['Cliente cruzado: ORIÓN lo adjudicó a ' + so.codigo + ' ' + so.portafolio]; so.problemas = ['Cliente cruzado: se reportó a ' + fa.codigo + ' ' + fa.cliente]; }
+    });
+  });
+  porPortafolio.forEach(f=>{ delete f._usado; });
+  porPortafolio.sort((a,b)=> a.folio.localeCompare(b.folio) || a.lado.localeCompare(b.lado) || a.codigo.localeCompare(b.codigo));
+
+  // --- NIVEL 2: folio + lado ---
+  const porFolio = Object.entries(grupoFL).map(([k, g])=>{
+    const rep = g.reduce((s,f)=>s + f.repCant, 0), ori = g.reduce((s,f)=>s + f.oriCant, 0);
+    const pxR = g.find(f=>f.repCant)?.repPx || 0, pxO = g.find(f=>f.oriCant)?.oriPx || 0;
+    const problemas = [];
+    if(!rep) problemas.push('Sobra en ORIÓN');
+    else if(!ori) problemas.push('Falta en ORIÓN');
+    else {
+      if(Math.abs(rep - ori) >= 0.5) problemas.push('Cantidad');
+      if(pxR && pxO && Math.abs(pxR - pxO) > 0.005) problemas.push('Precio');
+    }
+    return { folio:g[0].folio, lado:g[0].lado, especie:g[0].especie, clientes:[...new Set(g.map(f=>f.cliente))].join(' · '),
+             rep, ori, precioRep:pxR, precioOri:pxO, problemas, portafoliosMal:g.filter(f=>f.problemas.length).length };
+  }).sort((a,b)=> a.folio.localeCompare(b.folio) || a.lado.localeCompare(b.lado));
+
+  // --- NIVEL 1: cliente · especie · lado ---
+  const c = {};
+  const de = (cli, e, l) => c[cli + '|' + e + '|' + l] || (c[cli + '|' + e + '|' + l] = { cliente:cli, especie:e, lado:l, trades:null, rep:0, ori:0 });
+  porPortafolio.forEach(f=>{ const a = de(f.cliente, f.especie, f.lado); a.rep += f.repCant; a.ori += f.oriCant; });
+  // Trades: se le pega a cada cliente lo que sus órdenes ejecutaron. La orden
+  // dice el grupo (PROTECCION); el COR dice el cliente (AFP PROTECCION SA).
+  const clientes = [...new Set(Object.values(c).map(a=>a.cliente))];
+  const clienteDeGrupo = g => { const n = _orionNorm(normalizarGrupo(String(g || '').trim())); if(!n) return null;
+    return clientes.find(x=>_orionNorm(x) === n) || clientes.find(x=>{ const m = _orionNorm(x); return m && (m.includes(n) || n.includes(m)); }) || null; };
+  (trades || []).forEach(t=>{
+    const cli = clienteDeGrupo(t.grupo); if(!cli) return;
+    const a = de(cli, esp(t.security), t.lado === 'Venta' ? 'Venta' : 'Compra');
+    a.trades = (a.trades || 0) + (Number(t.qty_done) || 0);
+  });
+  const porCliente = Object.values(c).map(a=>{
+    const problemas = [];
+    if(a.trades != null && Math.abs(a.trades - a.ori) >= 0.5) problemas.push('Trades ≠ ORIÓN');
+    if(Math.abs(a.rep - a.ori) >= 0.5) problemas.push('Reportado ≠ ORIÓN');
+    const detalle = porPortafolio.filter(f=>f.cliente === a.cliente && f.especie === a.especie && f.lado === a.lado && f.problemas.length).length;
+    if(detalle && !problemas.length) problemas.push(detalle + ' portafolio(s) con diferencia');
+    return { ...a, problemas, detalle };
+  }).sort((x,y)=> (y.problemas.length > 0) - (x.problemas.length > 0) || x.cliente.localeCompare(y.cliente) || x.especie.localeCompare(y.especie) || x.lado.localeCompare(y.lado));
+
+  const sinMapear = [...new Set(porPortafolio.filter(f=>!clienteDeCodigo.has(f.codigo) && !(codigosMaestro && codigosMaestro.has(f.codigo))).map(f=>f.codigo + ' ' + f.portafolio))];
+  const malas = porPortafolio.filter(f=>f.problemas.length);
+  return { porCliente, porFolio, porPortafolio, sinMapear,
+    resumen:{ lineasRep:R.size, lineasOri:O.size, folios:porFolio.length, conDiferencia:malas.length,
+              foliosMal:porFolio.filter(f=>f.problemas.length || f.portafoliosMal).length,
+              clientesMal:new Set(porCliente.filter(a=>a.problemas.length).map(a=>a.cliente)).size,
+              ok: !malas.length && !porFolio.some(f=>f.problemas.length) && !porCliente.some(a=>a.problemas.length) } };
+}
+
+async function orionArquear(){
+  const st = document.getElementById('orionStatus'), body = document.getElementById('orionBody');
+  const fecha = (document.getElementById('orionFecha') || {}).value, file = (document.getElementById('orionFile').files || [])[0];
+  if(!fecha){ st.innerHTML = '<span style="color:var(--sell);">Falta la fecha de los folios.</span>'; return; }
+  if(!file){ st.innerHTML = '<span style="color:var(--sell);">Elige el archivo de ORIÓN.</span>'; return; }
+  if(typeof ExcelJS === 'undefined'){ st.textContent = 'No se pudo cargar la librería de Excel.'; return; }
+  document.getElementById('orionBtnExcel').style.display = 'none';
+  try{
+    st.textContent = 'Leyendo el archivo de ORIÓN…';
+    const orion = await orionLeerArchivo(await file.arrayBuffer());
+    st.textContent = `ORIÓN: ${orion.length} líneas. Leyendo lo reportado el ${fmtFechaCorta(fecha)}…`;
+    const [y,m,d] = fecha.split('-').map(Number);
+    const ini = new Date(y, m-1, d).toISOString(), fin = new Date(y, m-1, d+1).toISOString();
+    const [cor, trades] = await Promise.all([
+      supaFetchTodo('cor_lineas', `fecha=eq.${fecha}&order=folio.asc,clave.asc`),
+      supaFetchTodo('fidessa_trades', `actualizado_en=gte.${ini}&actualizado_en=lt.${fin}&order=folio_orden.asc`) ]);
+    if(!cor.length){ st.innerHTML = `<span style="color:var(--sell);">No hay líneas de COR guardadas del ${fmtFechaCorta(fecha)}. ¿Es la fecha correcta?</span>`; body.innerHTML = ''; return; }
+    const cods = new Map();
+    Object.values(typeof _maestroDeceval === 'object' && _maestroDeceval ? _maestroDeceval : {}).forEach(x=>{
+      const c = _orionCodigo(x.codigo_orion); if(c) cods.set(c, x.client_book || x.portafolio || ''); });
+    _orion = orionArqueoCalcular(orion, cor, trades, cods);
+    _orion.fecha = fecha; _orion.archivo = file.name;
+    st.textContent = '';
+    orionRender();
+  }catch(e){
+    st.innerHTML = `<span style="color:var(--sell);">No se pudo arquear: ${_esc(e.message)}</span>`;
+  }
+}
+
+function orionRender(){
+  const el = document.getElementById('orionBody'), A = _orion;
+  if(!el || !A) return;
+  const n = v => (Number(v) || 0).toLocaleString('es-CO', { maximumFractionDigits:2 });
+  const R = A.resumen;
+  const btn = document.getElementById('orionBtnExcel'); if(btn) btn.style.display = R.ok ? 'none' : '';
+  let h = R.ok
+    ? `<div style="padding:14px 16px;border-radius:8px;background:rgba(34,197,94,.12);border:1px solid var(--buy);font-weight:700;color:var(--buy);">
+         ✓ Arqueo correcto · ${fmtFechaCorta(A.fecha)} · ${R.folios} folios y ${R.lineasRep} líneas por portafolio cuadran con ORIÓN.</div>`
+    : `<div style="padding:14px 16px;border-radius:8px;background:rgba(239,68,68,.10);border:1px solid var(--sell);">
+         <b style="color:var(--sell);">⚠ ${R.conDiferencia} línea(s) por portafolio con diferencia</b> · ${R.foliosMal} folio(s) · ${R.clientesMal} cliente(s) · ${fmtFechaCorta(A.fecha)}.
+         <span class="field-note">Baja el Excel de diferencias para corregir en ORIÓN antes del cumplimiento.</span></div>`;
+  if(A.sinMapear.length) h += `<div class="field-note" style="margin-top:8px;color:var(--warn,#f59e0b);">Códigos de ORIÓN sin cliente en el COR ni en el Maestro de decevales: ${A.sinMapear.map(_esc).join(' · ')}. Complétalos en Maestros.</div>`;
+  // Nivel 1, con su detalle desplegable por cliente
+  h += `<div class="field-note" style="margin:14px 0 6px;font-weight:700;">1 · Por cliente, especie y lado</div>
+    <table><thead><tr><th>Cliente</th><th>Especie</th><th>Lado</th><th class="num">Trades</th><th class="num">Reportado</th><th class="num">ORIÓN</th><th>Estado</th></tr></thead><tbody>`;
+  A.porCliente.forEach(a=>{
+    const mal = a.problemas.length;
+    h += `<tr><td>${_esc(a.cliente)}</td><td class="mono-id">${_esc(a.especie)}</td><td>${a.lado}</td>
+      <td class="num">${a.trades == null ? '<span class="field-note">sin orden propia</span>' : n(a.trades)}</td><td class="num">${n(a.rep)}</td><td class="num">${n(a.ori)}</td>
+      <td style="color:${mal ? 'var(--sell)' : 'var(--buy)'};font-weight:700;">${mal ? '✗ ' + _esc(a.problemas.join(' · ')) : '✓'}</td></tr>`;
+  });
+  h += '</tbody></table>';
+  const foliosMal = A.porFolio.filter(f=>f.problemas.length || f.portafoliosMal);
+  if(foliosMal.length){
+    h += `<div class="field-note" style="margin:14px 0 6px;font-weight:700;">2 · Folios con diferencia (${foliosMal.length})</div>
+      <table><thead><tr><th>Folio</th><th>Lado</th><th>Especie</th><th>Cliente</th><th class="num">Reportado</th><th class="num">ORIÓN</th><th>Qué pasa</th></tr></thead><tbody>`;
+    foliosMal.forEach(f=>{
+      h += `<tr><td class="mono-id">${f.folio}</td><td>${f.lado}</td><td class="mono-id">${_esc(f.especie)}</td><td>${_esc(f.clientes)}</td>
+        <td class="num">${n(f.rep)}</td><td class="num">${n(f.ori)}</td><td style="color:var(--sell);">${_esc(f.problemas.join(' · ') || (f.portafoliosMal + ' portafolio(s) mal'))}</td></tr>`;
+    });
+    h += '</tbody></table>';
+  }
+  const pMal = A.porPortafolio.filter(f=>f.problemas.length);
+  if(pMal.length){
+    h += `<div class="field-note" style="margin:14px 0 6px;font-weight:700;">3 · Portafolios con diferencia (${pMal.length})</div>
+      <table><thead><tr><th>Folio</th><th>Lado</th><th>Código</th><th>Cliente / portafolio</th><th class="num">Cant. rep.</th><th class="num">Cant. ORIÓN</th><th class="num">Com. rep.</th><th class="num">Com. ORIÓN</th><th class="num">IVA rep.</th><th class="num">IVA ORIÓN</th><th>Qué pasa</th></tr></thead><tbody>`;
+    pMal.forEach(f=>{
+      h += `<tr><td class="mono-id">${f.folio}</td><td>${f.lado}</td><td class="mono-id">${_esc(f.codigo)}</td><td>${_esc(f.cliente)}${f.portafolio ? '<br><span class="field-note">' + _esc(f.portafolio) + '</span>' : ''}</td>
+        <td class="num">${n(f.repCant)}</td><td class="num">${n(f.oriCant)}</td><td class="num">${n(f.repCom)}</td><td class="num">${n(f.oriCom)}</td>
+        <td class="num">${f.repIva == null ? '—' : n(f.repIva)}</td><td class="num">${n(f.oriIva)}</td><td style="color:var(--sell);">${_esc(f.problemas.join(' · '))}</td></tr>`;
+    });
+    h += '</tbody></table>';
+  }
+  el.innerHTML = h;
+}
+
+// El Excel SOLO cuando hay diferencias: una hoja por nivel.
+async function orionExcel(){
+  const A = _orion;
+  if(!A || A.resumen.ok){ alert('No hay diferencias que bajar.'); return; }
+  const wb = new ExcelJS.Workbook();
+  const hoja = (nombre, cols, filas) => {
+    const ws = wb.addWorksheet(nombre);
+    const r = ws.addRow(cols); r.font = { bold:true, name:'Arial', size:10 };
+    filas.forEach(f=>{ ws.addRow(f).font = { name:'Arial', size:10 }; });
+    cols.forEach((c,i)=>{ ws.getColumn(i+1).width = Math.max(12, String(c).length + 4); });
+    ws.views = [{ state:'frozen', ySplit:1 }];
+  };
+  const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
+  hoja('1 Cliente', ['Cliente','Especie','Lado','Trades','Reportado','ORIÓN','Qué pasa'],
+    A.porCliente.filter(a=>a.problemas.length).map(a=>[a.cliente, a.especie, a.lado, a.trades == null ? '' : a.trades, a.rep, a.ori, a.problemas.join(' · ')]));
+  hoja('2 Folio', ['Folio','Lado','Especie','Cliente','Reportado','ORIÓN','Precio reportado','Precio ORIÓN','Qué pasa'],
+    A.porFolio.filter(f=>f.problemas.length || f.portafoliosMal).map(f=>[Number(f.folio), f.lado, f.especie, f.clientes, f.rep, f.ori, f.precioRep, f.precioOri, f.problemas.join(' · ') || (f.portafoliosMal + ' portafolio(s) mal')]));
+  hoja('3 Portafolio', ['Folio','Lado','Código ORIÓN','Cliente','Portafolio en ORIÓN','Especie','Corredor','Cantidad reportada','Cantidad ORIÓN','Comisión reportada','Comisión ORIÓN','IVA reportado','IVA ORIÓN','Qué pasa'],
+    A.porPortafolio.filter(f=>f.problemas.length).map(f=>[Number(f.folio), f.lado, f.codigo, f.cliente, f.portafolio, f.especie, f.corredor, f.repCant, f.oriCant, r2(f.repCom), r2(f.oriCom), f.repIva == null ? 'sin regla de IVA' : r2(f.repIva), r2(f.oriIva), f.problemas.join(' · ')]));
+  const buf = await wb.xlsx.writeBuffer();
+  const url = URL.createObjectURL(new Blob([buf], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  const a = document.createElement('a'); a.href = url; a.download = `Arqueo_ORION_${String(A.fecha).replace(/-/g,'')}_diferencias.xlsx`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url), 2000);
 }
 
@@ -43567,7 +43924,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 17:35 UTC · v423';
+const BUILD_ID = '2026-12-04 20:30 UTC · v424';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
