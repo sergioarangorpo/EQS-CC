@@ -19687,6 +19687,40 @@ function badgeCargaCOR(modulo, cliente){
          `title="Ya se bajó ${n} vez(ces). Puedes volver a bajarlo: manda la última.">● CARGADO${n>1?' ('+n+')':''}</span>`;
 }
 
+// REPORTADO SIN COR (Sergio, 07-dic)
+// ---------------------------------------------------------------------
+// Revisando oct-dic: ANDES tuvo reporte 21 días y líneas de COR solo 9;
+// CREDICORP FIDUCIARIA 25 y 14; FIDUASHMORE 11 y 9; BTG AM 5 y 4. El COR
+// se dejaba de guardar sin que nadie se enterara (aviso cerrado, reporte
+// armado sin folios o error de grabación que solo iba a la consola).
+// Ahora el módulo Reportes lo muestra: si un cliente que lleva COR tiene una
+// especie y lado reportados hoy sin ninguna línea de COR, sale en rojo.
+// Conduce, no bloquea: el reporte al cliente no se toca.
+function faltaCORDe(cli, filasRep){
+  if(typeof clienteLlevaCOR !== 'function' || !clienteLlevaCOR(cli)) return [];
+  const cfg = getClienteDB(cli) || {};
+  const nombres = new Set([String(cli), String(cfg.nombre || cli)]);
+  const norm = t => String(t||'').toUpperCase().trim();
+  const enCOR = new Set((_corLineas||[])
+    .filter(x => x.modulo === 'RVL' && nombres.has(String(x.cliente)))
+    .map(x => norm(x.nemotecnico) + '|' + (x.cv === 'V' ? 'V' : 'C')));
+  const falta = [];
+  (filasRep||[]).forEach(r=>{
+    if(!(Number(r.cantidad) > 0)) return;
+    const k = norm(r.especie) + '|' + (r.lado === 'Venta' ? 'V' : 'C');
+    if(!enCOR.has(k)) falta.push(`${norm(r.especie)} ${r.lado === 'Venta' ? 'V' : 'C'}`);
+  });
+  return [...new Set(falta)];
+}
+
+function badgeFaltaCOR(cli, filasRep){
+  const f = faltaCORDe(cli, filasRep);
+  if(!f.length) return '';
+  return `<span style="color:#fff;background:#dc2626;border-radius:4px;padding:2px 6px;font-size:10px;font-weight:700;letter-spacing:.3px;" ` +
+         `title="Se reportó al cliente pero el COR NO quedó guardado para: ${f.join(', ')}.\n` +
+         `Vuelve a generar el reporte (y mira el aviso que salga) o complementa a mano.">⚠ SIN COR: ${f.join(', ')}</span>`;
+}
+
 // El folio del COR: yyyymmdd + segmento + TCN de 6 dígitos.
 function folioCOR(tcn, especie, fechaISO){
   const f = String(fechaISO || _hoyISO()).replace(/-/g,'');
@@ -20445,7 +20479,13 @@ async function guardarCorLineasDeReporte(modulo, claveCli, loteDet, version, lot
                  `${sinPortafolio.length} sin deceval, ${faltan.length} sin Orión.`);
     return 0;
   }
-  if(!filas.length) return 0;
+  if(!filas.length){
+    // Sin líneas no hay nada que guardar. Ya no pasa callado: Reportes lo
+    // marca en rojo (SIN COR) si al cliente sí se le reportó algo.
+    console.warn(`COR ${nombreCli}: el reporte llegó sin líneas de folio; no se guardó nada.`);
+    try{ if(typeof renderModuloReportes === 'function') renderModuloReportes(); }catch(e){}
+    return 0;
+  }
 
   try{
     // Un reenvío del MISMO DÍA reemplaza lo anterior de esas órdenes; los días
@@ -20460,7 +20500,14 @@ async function guardarCorLineasDeReporte(modulo, claveCli, loteDet, version, lot
     await guardarEnLotesSupabase('cor_lineas', filas);
     await cargarCorLineas();
     console.log(`COR: ${filas.length} línea(s) guardadas para ${nombreCli}`);
-  }catch(e){ console.warn('No se pudieron guardar las líneas del COR:', e.message); }
+  }catch(e){
+    // Antes esto solo iba a la consola y el COR quedaba sin guardar en
+    // silencio (Sergio, 07-dic).
+    console.warn('No se pudieron guardar las líneas del COR:', e.message);
+    alert('EL COR DE ' + nombreCli + ' NO SE GUARDÓ: falló la grabación (' + e.message + ').\n\n' +
+          'El reporte al cliente sí salió. Vuelve a generarlo o complementa a mano.');
+  }
+  try{ if(typeof renderModuloReportes === 'function') renderModuloReportes(); }catch(e){}
 
   // AVISO, no freno — y DESPUÉS de guardar, porque dice que se guardó.
   if(sinEF.length){
@@ -25424,6 +25471,7 @@ function renderModuloReportes(){
                 <strong>${cli}</strong>
                 <span style="display:flex;align-items:center;gap:10px;">
                   <span class="field-note">${etiquetaVersion(ultima)} · ${rs.length} línea(s) · ${fmtInt(qty)} · comisión ${fmtMoney(com)}</span>
+                  ${mod === 'RVL' ? badgeFaltaCOR(cli, rs) : ''}
                   ${badgeCargaCOR(mod === 'RVI' ? 'BO' : mod, cli)}
                   <!-- Los tres botones ocupan el MISMO sitio en los tres
                        módulos, para que los cuadros queden simétricos
@@ -43924,7 +43972,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v424';
+const BUILD_ID = '2026-12-04 20:30 UTC · v425';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
@@ -43996,7 +44044,11 @@ const _repintarDash = () => {
   }
 };
 if(typeof cargarHistoricoRVI === 'function') cargarHistoricoRVI().then(_repintarDash).catch(()=>{});
-if(typeof cargarCorLineas === 'function') cargarCorLineas();
+if(typeof cargarCorLineas === 'function') cargarCorLineas().then(()=>{
+  // Repintar Reportes cuando llegan las líneas: si no, la marca SIN COR
+  // podría salir en falso mientras cargan (07-dic).
+  try{ if(typeof renderModuloReportes === 'function') renderModuloReportes(); }catch(e){}
+});
 if(typeof cargarRegistroCOR === 'function'){
   cargarRegistroCOR().then(()=>{
     if(typeof renderModuloReportes === 'function') renderModuloReportes();
