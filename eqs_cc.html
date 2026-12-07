@@ -2353,6 +2353,15 @@
           <span class="label">Cantidad vinculada</span>
           <span class="value" id="rc-qty-vinculada">—</span>
         </div>
+        <!-- BROKER DE NUESTRA EJECUCIÓN, cuando EMSX no lo sabe (Sergio, 07-dic):
+             MULTI, vacío o re-ruteada. Obligatorio para guardar. -->
+        <div id="rc-broker-confirma" style="display:none;margin-bottom:10px;">
+          <div class="field" style="flex:1 1 100%;">
+            <label id="rc-broker-confirma-lbl">Broker de nuestra ejecución</label>
+            <select id="tc-broker-nuestro" onchange="confirmarBrokerRVI(this.value)"></select>
+          </div>
+          <div class="field-note" id="rc-broker-confirma-nota"></div>
+        </div>
         <div class="field-row">
           <div class="field" style="flex:1 1 100%;">
             <label>Comisión Broker (¢/acción o % según tipo) — la que nos cobran</label>
@@ -3350,12 +3359,21 @@
                   display:flex;flex-direction:column;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
           <span style="font-size:13px;font-weight:700;">RVI / RFI</span>
-          <span class="field-note" style="font-size:10px;">planilla del Back Office</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span id="confBrokerRVI" style="display:inline-flex;align-items:center;line-height:1;"></span>
+            <span class="field-note" style="font-size:10px;">planilla del Back Office</span>
+          </span>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
           <button class="btn small ghost" onclick="seleccionarCOR('pendientes','RVI')">Pendientes</button>
           <button class="btn small ghost" onclick="seleccionarCOR('todos','RVI')">Todos</button>
           <button class="btn small ghost" onclick="seleccionarCOR('ninguno','RVI')">Limpiar</button>
+          <!-- Confirmaciones de los brokers: la planilla se compara al centavo
+               contra ellas (Sergio, 07-dic). -->
+          <button class="btn small ghost" onclick="document.getElementById('inpConfBroker').click()"
+                  title="Sube las confirmaciones de los brokers (xlsx o csv) para comparar nuestra pata al centavo">📎 Confirmaciones</button>
+          <input type="file" id="inpConfBroker" accept=".xlsx,.xls,.csv" multiple style="display:none"
+                 onchange="cargarConfirmacionesBroker(this)">
         </div>
         <div id="fichasRVI" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;min-height:24px;"></div>
         <div class="field-note" id="selRVI" style="font-size:11px;margin-bottom:8px;min-height:15px;flex:1;">—</div>
@@ -20756,6 +20774,21 @@ function filasBORFI(clientes){
   return filas;
 }
 
+// DESDE CUÁNDO LA PATA DEL BROKER VA "AL CENTAVO" (Sergio, 07-dic)
+// Precio a 4 decimales, bruto a 2 y, con espejo, el mínimo sobre la orden.
+// Solo de hoy en adelante: lo anterior ya está cuadrado con el BO y el
+// dashboard no se puede mover (Protección 09-nov saldría US$9,68 distinto).
+const BO_AL_CENTAVO_DESDE = '2026-12-07';
+function _boAlCentavo(td){
+  let d = td;
+  if(d && typeof d.getFullYear === 'function'){
+    d = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+  }
+  d = String(d||'').slice(0,10);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(d)) return true;   // sin fecha = hoy
+  return d >= BO_AL_CENTAVO_DESDE;
+}
+
 function filasBODeCliente(cliente){
   // El nombre se compara NORMALIZADO: el módulo Reportes usa el del registro
   // ("SOCIEDAD ADMINISTRADORA PORVENIR SA") y el histórico puede tener otra
@@ -20927,8 +20960,14 @@ function filasBODeCliente(cliente){
     if(!a.comUnit && Number(h.comBrokerUnit)) a.comUnit = Number(h.comBrokerUnit);
   });
 
+  // AL CENTAVO CONTRA EL BROKER (Sergio, 07-dic). Las confirmaciones de
+  // CCSI, Virtu, Jane Street y Flow Traders traen el precio a 4 decimales y
+  // el bruto = cantidad × ese precio, a 2. Aquí iba el promedio crudo
+  // (665,1107877777778) y el bruto a 4 decimales: nunca cuadraba al centavo.
   Object.values(porBroker).forEach(a=>{
-    const gross = redondear(a.qty * a.px, 4);
+    const _cent = _boAlCentavo(a.tradeDate);
+    if(_cent) a.px = redondear(a.px, 4);
+    const gross = redondear(a.qty * a.px, _cent ? 2 : 4);
     // Los market makers de RFQE (BTGU, TFSR, VIRT...) no cobran: su pata va con
     // COST en cero, no con el mínimo de USD 20 (Sergio, 08-sep).
     const cobra = RVI_BROKERS_CON_COSTO.some(x=>a.broker.includes(x));
@@ -20938,14 +20977,14 @@ function filasBODeCliente(cliente){
         ? (a.comUnit < 0.01 && a.comUnit > 0 && String(a.isin||'').match(/^(IE|LU)/i)
             ? redondear(gross * a.comUnit, 4) : redondear(a.qty * a.comUnit, 4))
         : redondear(comisionContraparteRVI(a.broker, a.tipo, a.qty, gross, a.isin), 4);
-      cost = redondear(Math.max(cost, RVI_MINIMO_USD), 4);
+      cost = redondear(Math.max(cost, RVI_MINIMO_USD), _cent ? 2 : 4);
     }
-    const secFee = redondear(secFeeRVI(a.tipo, a.side, gross, a.isin), 4);
+    const secFee = redondear(secFeeRVI(a.tipo, a.side, gross, a.isin), _cent ? 2 : 4);
     // Nuestro lado es el CONTRARIO al del cliente frente a nosotros: si le
     // compramos al cliente, se lo vendemos al broker.
     const lado = String(a.side||'').toUpperCase() === 'SELL' ? 'VENTA' : 'COMPRA';
-    const neto = lado === 'VENTA' ? redondear(gross - cost - secFee, 4)
-                                  : redondear(gross + cost + secFee, 4);
+    const neto = lado === 'VENTA' ? redondear(gross - cost - secFee, _cent ? 2 : 4)
+                                  : redondear(gross + cost + secFee, _cent ? 2 : 4);
     filas.push({
       'TIPO OP': tipoOpBO(a.isin), 'CLIENTE': a.broker, 'PORTFOLIO': a.broker,
       'NEMO': a.symbol || '', 'ISIN': a.isin || '', 'PP B/S': lado,
@@ -20985,19 +21024,38 @@ function filasBODeCliente(cliente){
     const _ops = (ops && ops.length) ? ops : [h];
     if(h.espejo && _brks.length === 1 && _ops.length > 1 && _pxPond > 0){
       const brk = _brks[0];
+      // Precio a 4 decimales y bruto a 2, como la confirmación del broker.
+      // EL MÍNIMO VA SOBRE LA ORDEN, NO POR ASIGNACIÓN (07-dic): CCSI cobró
+      // 11,40 / 18,60 / 6,90 a las asignaciones chicas de VOO de Colfondos y
+      // aquí salían en 20 cada una. Cada fila va a tarifa plana; si la orden
+      // completa no llega al mínimo, la diferencia se carga a la fila mayor.
+      const _cent = _boAlCentavo(h.tradeDate);
+      const px4 = _cent ? redondear(_pxPond, 4) : _pxPond;
+      const _d = _cent ? 2 : 4;
+      const _filasEsp = [];
       _ops.forEach(o=>{
         const q = Number(o.qty)||0;
         if(!q) return;
-        const gross = redondear(q * _pxPond, 4);
-        const cost = redondear(comisionPataRVI(brk, o.tipo || h.tipo, q, _pxPond, o.isin || h.isin), 4);
-        const secFee = redondear(secFeeRVI(o.tipo || h.tipo, o.side || h.side, gross, o.isin || h.isin), 4);
-        const neto = lado === 'VENTA' ? redondear(gross - cost - secFee, 4)
-                                      : redondear(gross + cost + secFee, 4);
+        const gross = redondear(q * px4, _d);
+        const cost = _cent
+          ? redondear(comisionContraparteRVI(brk, o.tipo || h.tipo, q, gross, o.isin || h.isin), 2)
+          : redondear(comisionPataRVI(brk, o.tipo || h.tipo, q, _pxPond, o.isin || h.isin), 4);
+        _filasEsp.push({ o, q, gross, cost });
+      });
+      const _costTot = _filasEsp.reduce((a,x)=>a + x.cost, 0);
+      if(_cent && _costTot > 0 && _costTot < RVI_MINIMO_USD && _filasEsp.length){
+        const mayor = _filasEsp.reduce((m,x)=> x.q > m.q ? x : m, _filasEsp[0]);
+        mayor.cost = redondear(mayor.cost + (RVI_MINIMO_USD - _costTot), 2);
+      }
+      _filasEsp.forEach(({o, q, gross, cost})=>{
+        const secFee = redondear(secFeeRVI(o.tipo || h.tipo, o.side || h.side, gross, o.isin || h.isin), _d);
+        const neto = lado === 'VENTA' ? redondear(gross - cost - secFee, _d)
+                                      : redondear(gross + cost + secFee, _d);
         filas.push({
           'TIPO OP': tipoOpBO(o.isin || h.isin), 'CLIENTE': brk, 'PORTFOLIO': brk,
           'NEMO': o.symbol || h.symbol || '', 'ISIN': o.isin || h.isin || '', 'PP B/S': lado,
           'TD': fmtF(o.tradeDate || h.tradeDate), 'SD': fmtF(o.settleDate || h.settleDate),
-          'VLR/NM': q, 'PL': _pxPond,
+          'VLR/NM': q, 'PL': px4,
           'GROSS AMOUNT': gross, 'COST': cost, 'SEC FEE': secFee, 'NET AMOUNT': neto,
         });
       });
@@ -21005,12 +21063,13 @@ function filasBODeCliente(cliente){
     }
 
     patas.forEach(p=>{
-      const q = Number(p.qty)||0, px = Number(p.px)||0;
-      const gross = redondear(q * px, 4);
-      const cost = redondear(comisionPataRVI(p.broker, h.tipo, q, px, h.isin), 4);
-      const secFee = redondear(secFeeRVI(h.tipo, h.side, gross, h.isin), 4);
-      const neto = lado === 'VENTA' ? redondear(gross - cost - secFee, 4)
-                                    : redondear(gross + cost + secFee, 4);
+      const _cent = _boAlCentavo(h.tradeDate), _d = _cent ? 2 : 4;
+      const q = Number(p.qty)||0, px = _cent ? redondear(Number(p.px)||0, 4) : (Number(p.px)||0);
+      const gross = redondear(q * px, _d);
+      const cost = redondear(comisionPataRVI(p.broker, h.tipo, q, px, h.isin), _d);
+      const secFee = redondear(secFeeRVI(h.tipo, h.side, gross, h.isin), _d);
+      const neto = lado === 'VENTA' ? redondear(gross - cost - secFee, _d)
+                                    : redondear(gross + cost + secFee, _d);
       const brk = String(p.broker||'').toUpperCase() || 'CCSI';
       filas.push({
         'TIPO OP': tipoOpBO(h.isin), 'CLIENTE': brk, 'PORTFOLIO': brk,
@@ -21180,10 +21239,339 @@ function arqueoPlanillaBO(filas){
 
 // Si la planilla no cuadra con lo confirmado, se dice ANTES de que salga, y
 // sale solo si quien la genera lo decide viendo la diferencia.
+// =====================================================================
+// CONFIRMACIONES DE LOS BROKERS CONTRA LA PLANILLA DEL BO (Sergio, 07-dic)
+// ---------------------------------------------------------------------
+// *"La planilla debe salir al centavo contra los brokers y siempre debe
+//  cuadrar."* El 07-dic la pata de Colfondos salió contra BTGH cuando había
+// sido CCSI, con el precio sin redondear y el mínimo de USD 20 en cada
+// asignación. Nada lo comparaba contra lo que el broker sí confirmó.
+//
+// Se suben en Reportes → RVI / RFI → "📎 Confirmaciones" (xlsx o csv, una o
+// varias). Cada fila del broker se compara contra NUESTRA pata en la
+// planilla: mismo broker, ISIN, lado, cantidad, precio (4 decimales), bruto,
+// comisión, fees y neto (±0,01).
+//
+// Formatos conocidos (cada uno con un ejemplo real):
+//   CCSI  Credicorp Capital LLC — "Trade Confirmation", Buy/Sell = B/S
+//   VIRT  Virtu "CREDETF" (clearing NITE) — sin bruto; SEC fee sin redondear
+//   JRFE  Jane Street (JSES) — en EMSX es JRFE
+//   FLWU  Flow Traders — "Counterparty Direction" es NUESTRO lado; "$1,234.56"
+//   BTG   TCR_CREDICORP_COLOMBIAPP_*.csv — fechas DD/MM/AAAA
+// Un formato nuevo con encabezados parecidos también se lee: se busca la fila
+// de encabezados por sinónimos.
+let _confBroker = [];          // filas leídas hoy: {broker, archivo, lado, qty, ...}
+
+const _CONF_SIN = {
+  lado:  ['buy/sell','side','tran type','counterparty direction'],
+  qty:   ['# shares','quantity','shares','qty'],
+  sym:   ['security','ticker','symbol'],
+  isin:  ['isin'],
+  cusip: ['cusip','cusip/sedol','csip'],
+  px:    ['price','tran price'],
+  gross: ['gross amount','gross notional','principal'],
+  com:   ['commission','comm'],
+  fees:  ['fees','sec fee','taxes/fees','tax','market charges','other fees'],
+  net:   ['net settlement','net amount','net notional','total amount','settlamt'],
+  td:    ['trade date','tradedate'],
+  sd:    ['sett. date','settle date','settlement date','settldate'],
+};
+const _confNorm = t => String(t == null ? '' : t).toLowerCase().replace(/\s+/g,' ').trim();
+
+function _confBrokerDeTexto(txt, archivo){
+  const t = (String(txt||'') + ' ' + String(archivo||'')).toUpperCase();
+  if(/CREDICORP CAPITAL LLC/.test(t)) return 'CCSI';
+  if(/JANE STREET|JSES/.test(t)) return 'JRFE';
+  // Flow Traders no se nombra en su archivo: lo delata "Counterparty Direction".
+  if(/FLOW TRADERS|FLOW_TRADERS|COUNTERPARTY DIRECTION/.test(t)) return 'FLWU';
+  if(/CREDETF|VIRTU|\bNITE\b/.test(t)) return 'VIRT';
+  if(/TCR_CREDICORP|BTG/.test(t)) return 'BTG';
+  return '';
+}
+// ¿El broker de la confirmación es el de la fila de la planilla?
+function _confMismoBroker(conf, fila){
+  const a = String(conf||'').toUpperCase(), b = String(fila||'').toUpperCase();
+  if(!a) return true;                                   // no se pudo saber: no se juzga
+  if(a === 'BTG') return /^BTG/.test(b);
+  if(a === 'JRFE') return b === 'JRFE' || b === 'JSES';
+  return a === b;
+}
+function _confNum(v){
+  if(v == null || v === '') return null;
+  if(typeof v === 'number') return v;
+  if(typeof v === 'object' && v.result != null) return _confNum(v.result);
+  const s = String(v).replace(/[$\s]/g,'').replace(/,/g,'');
+  const n = Number(s);
+  return isFinite(n) ? n : null;
+}
+// Fecha → 'yyyy-mm-dd'. BTG manda DD/MM; Flow Traders MM/DD.
+function _confFecha(v, ddmm){
+  if(v == null || v === '') return '';
+  if(v && typeof v.getFullYear === 'function'){
+    return v.getUTCFullYear() + '-' + String(v.getUTCMonth()+1).padStart(2,'0') + '-' + String(v.getUTCDate()).padStart(2,'0');
+  }
+  if(typeof v === 'object' && v.result != null) return _confFecha(v.result, ddmm);
+  const m = String(v).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if(m){
+    const [d, mo] = ddmm ? [m[1], m[2]] : [m[2], m[1]];
+    return m[3] + '-' + mo.padStart(2,'0') + '-' + d.padStart(2,'0');
+  }
+  const iso = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return iso ? iso[0] : '';
+}
+function _confLado(v){
+  const t = _confNorm(v);
+  if(t === 'b' || t === 'buy' || t === 'compra') return 'COMPRA';
+  if(t === 's' || t === 'sell' || t === 'venta' || t === 'ss' || t === 'short sell') return 'VENTA';
+  return '';
+}
+
+// rows: arreglo de arreglos (celdas ya resueltas). Devuelve las operaciones.
+function leerConfirmacionBroker(rows, archivo){
+  const todo = rows.map(r => (r||[]).map(c => (c && typeof c === 'object' && !(typeof c.getFullYear === 'function'))
+    ? (c.result != null ? c.result : (c.richText ? c.richText.map(x=>x.text).join('') : (c.formula ? '=' + c.formula : (c.text || ''))))
+    : c));
+  const texto = todo.map(r => r.join(' ')).join(' ');
+  const broker = _confBrokerDeTexto(texto, archivo);
+  // Encabezado: la primera fila que tenga cantidad y precio.
+  let hi = -1, col = {};
+  for(let i = 0; i < todo.length && hi < 0; i++){
+    const h = todo[i].map(_confNorm);
+    const busca = k => h.findIndex(x => _CONF_SIN[k].includes(x));
+    if(busca('qty') >= 0 && busca('px') >= 0 && busca('lado') >= 0){
+      hi = i;
+      Object.keys(_CONF_SIN).forEach(k => {
+        // fees puede venir en varias columnas (Fees + Market Charges): se suman
+        col[k] = k === 'fees' ? h.map((x,j)=>_CONF_SIN.fees.includes(x) ? j : -1).filter(j=>j>=0) : busca(k);
+      });
+    }
+  }
+  if(hi < 0) return { broker, ops: [], error: 'No encontré la fila de encabezados (cantidad, precio y lado).' };
+  const ddmm = broker === 'BTG';
+  const ops = [];
+  for(let i = hi + 1; i < todo.length; i++){
+    const r = todo[i];
+    const lado = _confLado(r[col.lado]);
+    const qty = _confNum(r[col.qty]);
+    const px = _confNum(r[col.px]);
+    if(!lado || !qty || !px) continue;                  // totales, notas, vacías
+    const gross = (col.gross >= 0 && _confNum(r[col.gross]) != null && !String(r[col.gross]).startsWith('='))
+      ? _confNum(r[col.gross]) : redondear(qty * px, 2);
+    const com = col.com >= 0 ? (_confNum(r[col.com]) || 0) : 0;
+    // Fees: valor, o la fórmula "=L34*0.0000206" del archivo de CCSI.
+    let fees = 0;
+    (col.fees || []).forEach(j => {
+      const v = r[j];
+      const f = String(v == null ? '' : v);
+      const m = f.match(/^=\s*[A-Z]+\d+\s*\*\s*([\d.]+)\s*$/i);
+      if(m) fees += gross * Number(m[1]);
+      else fees += (_confNum(v) || 0);
+    });
+    let net = col.net >= 0 ? _confNum(r[col.net]) : null;
+    if(net == null || String(r[col.net]||'').startsWith('=')){
+      net = lado === 'VENTA' ? gross - com - fees : gross + com + fees;
+    }
+    const sym = String(col.sym >= 0 ? (r[col.sym] || '') : '').toUpperCase()
+                  .replace(/\.US$|\s+US$|\s+(LN|UN|UP|UQ|UW)$/,'').trim();
+    ops.push({
+      broker, archivo, lado, qty, px, gross: redondear(gross, 2), com: redondear(com, 2),
+      fees: redondear(fees, 2), net: redondear(net, 2), sym,
+      isin: String(col.isin >= 0 ? (r[col.isin] || '') : '').toUpperCase().trim(),
+      cusip: String(col.cusip >= 0 ? (r[col.cusip] || '') : '').toUpperCase().trim(),
+      td: _confFecha(col.td >= 0 ? r[col.td] : '', ddmm),
+      sd: _confFecha(col.sd >= 0 ? r[col.sd] : '', ddmm),
+    });
+  }
+  return { broker, ops };
+}
+
+function _confCsvAFilas(txt){
+  const filas = [];
+  String(txt||'').split(/\r?\n/).forEach(l => {
+    if(!l.trim()) return;
+    const out = []; let cur = '', q = false;
+    for(let i = 0; i < l.length; i++){
+      const ch = l[i];
+      if(ch === '"'){ if(q && l[i+1] === '"'){ cur += '"'; i++; } else q = !q; }
+      else if(ch === ',' && !q){ out.push(cur); cur = ''; }
+      else cur += ch;
+    }
+    out.push(cur);
+    filas.push(out);
+  });
+  return filas;
+}
+
+async function _confLeerArchivo(file){
+  const nombre = file.name || '';
+  if(/\.csv$/i.test(nombre)){
+    return leerConfirmacionBroker(_confCsvAFilas(await file.text()), nombre);
+  }
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await file.arrayBuffer());
+  // Se lee la hoja que tenga encabezados; la primera que los tenga gana.
+  for(const ws of wb.worksheets){
+    const rows = [];
+    ws.eachRow({ includeEmpty: true }, (row, n) => {
+      const vals = row.values.slice(1).map(v => (v && v.formula && v.result == null) ? '=' + v.formula : v);
+      rows[n-1] = vals;
+    });
+    const r = leerConfirmacionBroker(rows.map(x => x || []), nombre);
+    if(r.ops.length) return r;
+  }
+  return { broker: _confBrokerDeTexto('', nombre), ops: [], error: 'El archivo no tiene operaciones que yo reconozca.' };
+}
+
+async function cargarConfirmacionesBroker(input){
+  const files = [...(input && input.files || [])];
+  if(!files.length) return;
+  const errores = [];
+  for(const f of files){
+    try{
+      const r = await _confLeerArchivo(f);
+      if(r.error || !r.ops.length){ errores.push(`${f.name}: ${r.error || 'sin operaciones'}`); continue; }
+      if(!r.broker) errores.push(`${f.name}: no reconocí el broker; se compara sin juzgar el broker.`);
+      // El mismo archivo subido dos veces reemplaza al anterior.
+      _confBroker = _confBroker.filter(x => x.archivo !== f.name).concat(r.ops);
+    }catch(e){ errores.push(`${f.name}: ${e.message}`); }
+  }
+  input.value = '';
+  renderConfBrokerRVI();
+  const res = compararConfirmacionesBroker();
+  let msg = `Confirmaciones cargadas: ${_confBroker.length} operación(es) de ${[...new Set(_confBroker.map(x=>x.archivo))].length} archivo(s).\n\n`;
+  msg += res.dif.length ? `⚠ ${res.dif.length} diferencia(s) contra la planilla:\n\n` + res.dif.slice(0,15).map(d=>'• ' + d).join('\n') +
+                          (res.dif.length > 15 ? `\n… y ${res.dif.length - 15} más.` : '')
+                        : '✓ Todo cuadra al centavo contra la planilla.';
+  if(errores.length) msg += '\n\nArchivos con problema:\n' + errores.map(e=>'• ' + e).join('\n');
+  alert(msg);
+}
+
+// Filas de NUESTRA pata en la planilla (no las del cliente ni errores).
+function _confFilasNuestras(filas){
+  return (filas||[]).filter(f => f._pata !== 'cliente' && !f._esError && f['CLIENTE']);
+}
+
+// Compara lo cargado contra la planilla de hoy (todos los clientes de RVI).
+function compararConfirmacionesBroker(filasPlanilla){
+  let filas = filasPlanilla;
+  if(!filas){
+    try{
+      const clis = (typeof clientesRVIdeHoy === 'function') ? clientesRVIdeHoy() : [];
+      filas = filasPlanillaBO(clis).filas;
+    }catch(e){ filas = []; }
+  }
+  const nuestras = _confFilasNuestras(filas);
+  const dif = [];
+  const isinDe = f => String(f['ISIN']||'').toUpperCase();
+  const claveConf = c => (c.isin || '') + '|' + (c.cusip || '') + '|' + c.sym + '|' + c.lado;
+  const casa = (c, f) => {
+    const i = isinDe(f);
+    const okIsin = (c.isin && c.isin === i) || (c.cusip && i.includes(c.cusip.slice(0,9))) ||
+                   (!c.isin && !c.cusip && c.sym && c.sym === String(f['NEMO']||'').toUpperCase());
+    return okIsin && c.lado === f['PP B/S'];
+  };
+  const usadas = new Set();
+  // Agrupa la confirmación por especie y lado; la planilla igual.
+  const grupos = {};
+  _confBroker.forEach(c => { (grupos[claveConf(c)] = grupos[claveConf(c)] || []).push(c); });
+  const m2 = v => (Number(v)||0).toLocaleString('es-CO', {minimumFractionDigits:2, maximumFractionDigits:2});
+  Object.values(grupos).forEach(cs => {
+    const c0 = cs[0];
+    const fs = nuestras.filter((f, idx) => !usadas.has(idx) && casa(c0, f));
+    const nom = `${c0.sym || c0.isin} ${c0.lado === 'COMPRA' ? 'compra' : 'venta'} (${c0.archivo})`;
+    if(!fs.length){ dif.push(`${nom}: está en la confirmación y NO en la planilla.`); return; }
+    fs.forEach(f => usadas.add(nuestras.indexOf(f)));
+    // Broker
+    const malBrk = fs.filter(f => !_confMismoBroker(c0.broker, f['CLIENTE']));
+    if(malBrk.length) dif.push(`${nom}: la planilla dice ${malBrk[0]['CLIENTE']} y la confirmación es de ${c0.broker}.`);
+    const qC = cs.reduce((a,c)=>a + c.qty, 0), qP = fs.reduce((a,f)=>a + (Number(f['VLR/NM'])||0), 0);
+    if(Math.abs(qC - qP) > 1e-6){ dif.push(`${nom}: cantidad ${qC.toLocaleString('es-CO')} en la confirmación vs ${qP.toLocaleString('es-CO')} en la planilla.`); return; }
+    // Fila por fila si se pueden emparejar por cantidad; si no, por totales.
+    const porQ = (a, b) => b - a;
+    const cq = cs.map(c=>c.qty).sort(porQ).join(','), fq = fs.map(f=>Number(f['VLR/NM'])||0).sort(porQ).join(',');
+    const pares = [];
+    if(cs.length === fs.length && cq === fq){
+      const libres = fs.slice();
+      cs.forEach(c => { const k = libres.findIndex(f => Math.abs((Number(f['VLR/NM'])||0) - c.qty) < 1e-6); pares.push([c, libres.splice(k,1)[0]]); });
+    } else {
+      const suma = (arr, g) => arr.reduce((a,x)=>a + (Number(g(x))||0), 0);
+      pares.push([{ qty:qC, px: suma(cs, c=>c.qty*c.px)/qC, gross: suma(cs,c=>c.gross), com: suma(cs,c=>c.com), fees: suma(cs,c=>c.fees), net: suma(cs,c=>c.net), sd: c0.sd, _tot:true },
+                  { 'VLR/NM': qP, 'PL': suma(fs, f=>(Number(f['VLR/NM'])||0)*(Number(f['PL'])||0))/qP,
+                    'GROSS AMOUNT': suma(fs,f=>f['GROSS AMOUNT']), 'COST': suma(fs,f=>f['COST']),
+                    'SEC FEE': suma(fs,f=>f['SEC FEE']), 'NET AMOUNT': suma(fs,f=>f['NET AMOUNT']), 'SD': fs[0]['SD'] }]);
+    }
+    pares.forEach(([c, f]) => {
+      const q = c._tot ? `total ${c.qty.toLocaleString('es-CO')}` : c.qty.toLocaleString('es-CO');
+      const d = [];
+      const pxP = Number(f['PL'])||0;
+      if(Math.abs(redondear(pxP, 4) - redondear(c.px, 4)) > (c._tot ? 0.0001 : 1e-9))
+        d.push(`precio ${redondear(c.px,6)} vs ${redondear(pxP,6)}`);
+      [['gross','GROSS AMOUNT','bruto'],['com','COST','comisión'],['fees','SEC FEE','fees'],['net','NET AMOUNT','neto']].forEach(([a,b,n])=>{
+        if(Math.abs((Number(c[a])||0) - (Number(f[b])||0)) > 0.011) d.push(`${n} ${m2(c[a])} vs ${m2(f[b])}`);
+      });
+      const sdP = _confFecha(f['SD']);
+      if(c.sd && sdP && c.sd !== sdP) d.push(`cumplimiento ${c.sd} vs ${sdP}`);
+      if(d.length) dif.push(`${nom} ${q}: ` + d.join(' · ') + '  (broker vs planilla)');
+    });
+  });
+  // Lo de la planilla que ningún broker confirmó (solo de brokers con archivo).
+  const brokersCargados = [...new Set(_confBroker.map(c=>c.broker).filter(Boolean))];
+  nuestras.forEach((f, idx) => {
+    if(usadas.has(idx)) return;
+    if(brokersCargados.some(b => _confMismoBroker(b, f['CLIENTE'])))
+      dif.push(`${f['NEMO']} ${String(f['PP B/S']||'').toLowerCase()} ${Number(f['VLR/NM']||0).toLocaleString('es-CO')} contra ${f['CLIENTE']}: está en la planilla y NO en la confirmación.`);
+  });
+  // Brokers de la planilla sin confirmación cargada.
+  const sinConf = [...new Set(nuestras.map(f=>String(f['CLIENTE']||'').toUpperCase()))]
+    .filter(b => !brokersCargados.some(c => _confMismoBroker(c, b)));
+  return { dif, sinConf, nConf: _confBroker.length };
+}
+
+function renderConfBrokerRVI(){
+  const el = document.getElementById('confBrokerRVI');
+  if(!el) return;
+  if(!_confBroker.length){ el.innerHTML = ''; return; }
+  let r; try{ r = compararConfirmacionesBroker(); }catch(e){ r = { dif:['error: ' + e.message], sinConf:[] }; }
+  const ok = !r.dif.length;
+  el.innerHTML = `<span onclick="verConfBrokerRVI()" style="cursor:pointer;color:#fff;background:${ok ? '#16a34a' : '#dc2626'};` +
+    `border-radius:4px;padding:2px 6px;font-size:10px;font-weight:700;letter-spacing:.3px;white-space:nowrap;" ` +
+    `title="Clic para ver el detalle">${ok ? 'Brokers ✓' : '⚠ ' + r.dif.length + ' dif. broker'}</span>`;
+}
+function verConfBrokerRVI(){
+  const r = compararConfirmacionesBroker();
+  alert((r.dif.length ? `⚠ ${r.dif.length} diferencia(s) contra los brokers:\n\n` + r.dif.map(d=>'• ' + d).join('\n')
+                      : '✓ La planilla cuadra al centavo contra las confirmaciones cargadas.') +
+        (r.sinConf.length ? `\n\nSin confirmación cargada: ${r.sinConf.join(', ')}.` : ''));
+}
+
 function _planillaBOCuadra(filas){
+  // Una pata contra "MULTI" no sale: el BO no sabe a quién pagarle (07-dic).
+  const _multi = (filas||[]).filter(f => /MULTI/i.test(String(f['CLIENTE']||'')));
+  if(_multi.length){
+    alert('⚠ La planilla tiene ' + _multi.length + ' fila(s) contra "MULTI":\n\n' +
+          _multi.slice(0,8).map(f => `   • ${f['NEMO']} ${f['PP B/S']} ${f['VLR/NM']}`).join('\n') +
+          '\n\nHay que decir contra qué broker se ejecutó. Corrige la operación en RVI y vuelve a sacar la planilla.');
+    return false;
+  }
   let dif = [];
   try{ dif = arqueoPlanillaBO(filas); }
-  catch(e){ console.warn('Arqueo de la planilla del BO:', e.message); return true; }
+  catch(e){ console.warn('Arqueo de la planilla del BO:', e.message); dif = []; }
+  // Y NUESTRA pata contra lo que confirmó cada broker (07-dic).
+  let conf = { dif:[], sinConf:[], nConf:0 };
+  try{ if(typeof compararConfirmacionesBroker === 'function') conf = compararConfirmacionesBroker(filas); }
+  catch(e){ console.warn('Confirmaciones de broker:', e.message); }
+  if(conf.dif.length){
+    if(!confirm(
+      '⚠ NUESTRA PATA NO CUADRA CON LA CONFIRMACIÓN DEL BROKER\n\n' +
+      conf.dif.slice(0, 12).map(d=>'• ' + d).join('\n') +
+      (conf.dif.length > 12 ? `\n… y ${conf.dif.length - 12} más.` : '') +
+      '\n\nLa planilla tiene que salir al centavo contra el broker.\n\n' +
+      'Aceptar = sacarla ASÍ, sabiendo la diferencia.\nCancelar = no sacarla y revisar.')) return false;
+  } else if(conf.sinConf.length){
+    if(!confirm('Falta la confirmación de: ' + conf.sinConf.join(', ') + '.\n\n' +
+                'Súbela en Reportes → RVI / RFI → 📎 Confirmaciones para comparar al centavo.\n\n' +
+                '¿Sacar la planilla igual, sin esa comparación?')) return false;
+  }
   if(!dif.length) return true;
   return confirm(
     '⚠ LA PLANILLA NO CUADRA CON LO QUE SE LE CONFIRMÓ AL CLIENTE\n\n' +
@@ -25426,6 +25814,7 @@ function lineasReporteRFI(){
 }
 
 function renderModuloReportes(){
+  try{ if(typeof renderConfBrokerRVI === 'function') setTimeout(renderConfBrokerRVI, 0); }catch(e){}
   // Las fichas se repintan con cada cambio: los clientes van apareciendo a
   // medida que se reporta.
   setTimeout(()=>{ if(typeof renderFichasCOR === 'function') renderFichasCOR(); }, 0);
@@ -35507,7 +35896,10 @@ async function cargarEmsxDesdeSupabase(){
         existente.qtyOrden = Number(row.amount)||0;
         existente.avgPr = Number(row.avg_price)||0;
         existente.status = row.status || existente.status;
-        existente.broker = row.broker || existente.broker;
+        // El broker que el trader CONFIRMÓ a mano manda sobre el de EMSX: el
+        // refresco no lo puede devolver al de la ruta vieja (Sergio, 07-dic).
+        existente.broker = existente.brokerConfirmado || row.broker || existente.broker;
+        existente.routeId = Number(row.route_id) || existente.routeId || 0;
       } else {
         const clasif = clasificarTipoPorExchange(row.exchange);
         emsxData.push({
@@ -35532,6 +35924,9 @@ async function cargarEmsxDesdeSupabase(){
           qtyOrden: Number(row.amount)||0,
           avgPr: Number(row.avg_price)||0,
           broker: row.broker || '',
+          // Número de ruta de EMSX: > 1 quiere decir que la orden se re-ruteó
+          // y el broker guardado puede ser el de la ruta vieja (07-dic).
+          routeId: Number(row.route_id) || 0,
           account: row.account || '',
           status: row.status || '',
           procesado: false,
@@ -35953,6 +36348,89 @@ function _rviBrokerNuestro(){
   if(patas.length) return patas[0].broker || '';
   return String(((typeof emsxData !== 'undefined'
     ? emsxData.find(r => r.id === lineaActiva) : null) || {}).broker || '');
+}
+
+// =====================================================================
+// MULTI: ¿CONTRA QUIÉN SE EJECUTÓ DE VERDAD? (Sergio, 07-dic)
+// ---------------------------------------------------------------------
+// Colfondos VOO y XLC: las dos órdenes nuestras se mandaron a BTGH, se le
+// quitaron y se re-rutearon a CCSI. En EMSX la orden quedó MULTI, pero el
+// mensaje de la ruta nueva llega sin broker y el puente no pisa un dato con
+// un vacío: la base se quedó con BTGH. La planilla del BO salió contra BTGH.
+//
+// Señales de que el broker de EMSX no es confiable para NUESTRA pata:
+//   · dice MULTI, o viene vacío, o
+//   · la ruta es > 1 (la orden se re-ruteó). Desde octubre, nuestras órdenes
+//     con ruta 2 fueron solo estas dos.
+// Con cualquiera, el panel pide el broker y NO deja guardar sin él.
+const RVI_BROKERS_LISTA = ['CCSI','BTGH','TFSC','BTGU','TFSR','VIRT','CVAL','FLWU','JRFE','JSES','OLMM'];
+function _rviBrokerDudoso(r){
+  if(!r || r.brokerConfirmado) return false;
+  if(!/CREDICORP/i.test(String(r.firm||''))) return false;
+  const b = String(r.broker||'').toUpperCase().trim();
+  return !b || /MULTI/.test(b) || Number(r.routeId) > 1;
+}
+// Nuestras líneas que entran en la operación que se está armando: las
+// vinculadas, las tildadas y la activa, solo las de firm CREDICORP.
+function _rviLineasNuestrasEnJuego(){
+  if(typeof emsxData === 'undefined') return [];
+  const ids = new Set();
+  const act = (typeof lineaActiva !== 'undefined') ? lineaActiva : null;
+  ((typeof _rviVinculos !== 'undefined' && act != null) ? (_rviVinculos[act] || []) : []).forEach(id => ids.add(id));
+  try{
+    if(typeof getFiltradas === 'function' && typeof _rviMarcadas !== 'undefined')
+      getFiltradas().filter(r => _rviMarcadas.has(r.id)).forEach(r => ids.add(r.id));
+  }catch(e){}
+  if(act != null) ids.add(act);
+  return emsxData.filter(r => ids.has(r.id) && /CREDICORP/i.test(String(r.firm||'')));
+}
+function _rviDudosas(){ return _rviLineasNuestrasEnJuego().filter(_rviBrokerDudoso); }
+
+function confirmarBrokerRVI(val){
+  const b = String(val||'').toUpperCase().trim();
+  if(!b) return;
+  _rviLineasNuestrasEnJuego()
+    .filter(r => _rviBrokerDudoso(r) || r.brokerConfirmado)
+    .forEach(r => { r.brokerConfirmado = b; r.broker = b; });
+  // La comisión sigue al broker: market maker = 0; si cobra y estaba en 0,
+  // se vacía para que se escriba la tarifa.
+  const el = document.getElementById('tc-com-ccsi');
+  if(el){
+    const cobra = RVI_BROKERS_CON_COSTO.some(x => b.includes(x));
+    if(!cobra) el.value = '0';
+    else if(String(el.value||'').trim() === '0'){ el.value = ''; el.placeholder = 'obligatoria — ETF 0.003 · ADR 0.005'; }
+  }
+  if(typeof calcularRVI === 'function') calcularRVI();
+  if(typeof renderEmsx === 'function') renderEmsx();
+}
+
+function _renderBrokerConfirma(){
+  const box = document.getElementById('rc-broker-confirma');
+  const sel = document.getElementById('tc-broker-nuestro');
+  if(!box || !sel) return;
+  const enJuego = _rviLineasNuestrasEnJuego();
+  const dud = enJuego.filter(_rviBrokerDudoso);
+  const conf = enJuego.filter(r => r.brokerConfirmado);
+  if(!dud.length && !conf.length){ box.style.display = 'none'; return; }
+  box.style.display = '';
+  const elegido = dud.length ? '' : String(conf[0].brokerConfirmado || '');
+  sel.innerHTML = '<option value="">— escoger —</option>' +
+    RVI_BROKERS_LISTA.map(b => `<option value="${b}"${b === elegido ? ' selected' : ''}>${b}</option>`).join('');
+  const lbl = document.getElementById('rc-broker-confirma-lbl');
+  const nota = document.getElementById('rc-broker-confirma-nota');
+  if(dud.length){
+    sel.style.border = '2px solid #dc2626';
+    if(lbl){ lbl.style.color = '#dc2626'; lbl.textContent = '⚠ Broker de nuestra ejecución — OBLIGATORIO'; }
+    const r = dud[0];
+    const por = /MULTI/i.test(String(r.broker||'')) ? 'EMSX dice MULTI'
+              : !String(r.broker||'').trim() ? 'EMSX no trae broker'
+              : `la orden se re-ruteó (ruta ${r.routeId}); EMSX dice ${r.broker}`;
+    if(nota) nota.textContent = `Orden ${r.id}: ${por}. Escoge contra quién se ejecutó de verdad.`;
+  } else {
+    sel.style.border = '';
+    if(lbl){ lbl.style.color = ''; lbl.textContent = 'Broker de nuestra ejecución (confirmado a mano)'; }
+    if(nota) nota.textContent = '';
+  }
 }
 
 function _rviPatasEjecutadas(){
@@ -36693,6 +37171,7 @@ function _comBrokerTotalUSD(){
 }
 
 function calcularRVI(){
+  try{ _renderBrokerConfirma(); }catch(e){}
   const clienteKey = document.getElementById('tc-cliente').value;
   const tipo = document.getElementById('tc-tipo').value;
   const lado = document.getElementById('tc-side').value;
@@ -36897,6 +37376,21 @@ function generarTC(){
           (!_modoRVI.costo  ? '   • Con costo o Sin costo (all-in)\n' : '') +
           '\nEstán en los botones de arriba del blotter.');
     return;
+  }
+  // FRENO DURO: nuestra pata con broker dudoso (MULTI, vacío o re-ruteada).
+  // Sin el broker real, la planilla del BO sale contra el equivocado
+  // (Colfondos, 07-dic).
+  {
+    const _dud = (typeof _rviDudosas === 'function') ? _rviDudosas() : [];
+    if(_dud.length){
+      try{ _renderBrokerConfirma(); }catch(e){}
+      alert('Falta escoger contra quién se ejecutó nuestra pata.\n\n' +
+            _dud.map(r => `   • Orden ${r.id} ${r.especie||''}: EMSX dice "${r.broker||'(vacío)'}"` +
+                          (Number(r.routeId) > 1 ? ` y se re-ruteó (ruta ${r.routeId})` : '')).join('\n') +
+            '\n\nEscógelo en "Nuestra ejecución (afuera)" → Broker de nuestra ejecución.');
+      const _s = document.getElementById('tc-broker-nuestro'); if(_s) _s.focus();
+      return;
+    }
   }
   // La comisión del broker es OBLIGATORIA cuando el broker cobra: de ella sale
   // el COST de nuestra pata en la planilla del BO, y no se puede deducir del
@@ -43986,7 +44480,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v428';
+const BUILD_ID = '2026-12-04 20:30 UTC · v429';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
