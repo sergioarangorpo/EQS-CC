@@ -37619,17 +37619,26 @@ async function exportarPDF(){
   const clientes=[...new Set(filas.map(h=>h.cliente))];
   if(clientes.length>1){ alert('Marcaste operaciones de varios clientes ('+clientes.join(', ')+'). La Trade Confirmation es por cliente — filtra por un cliente en el histórico y exporta solo esas.'); return; }
   const cliente=clientes[0];
+  // EL ROMANO TAMBIÉN EN RVI (Sergio, 07-dic). AVAL FIDUCIARIA tuvo dos envíos
+  // y el segundo archivo se llamó igual que el primero y lo pisó. El registro
+  // sí llevaba v1 y v2; el nombre del archivo no. Se usa el MISMO número que
+  // `registrarLoteRVI` va a guardar.
+  window._sufijoReporte = sufijoVersion(proximaVersion(cliente, 'RVI'));
+  try{
   // PORVENIR tiene proforma propia (26 columnas). Ya está mapeada, así que se
   // usa la suya en vez de la estándar (Sergio, 20-ago).
   if(/PORVENIR/i.test(cliente)){
     const d = new Date();
     const slug = `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`;
     await generarTradeConfirmationPorvenirRVI(cliente, filas, { fechaSlug: slug });
+    window._sufijoReporte = '';
     await registrarLoteRVI(cliente, filas);
     return;
   }
   await generarTradeConfirmationRVI(cliente, filas);
+  window._sufijoReporte = '';
   await registrarLoteRVI(cliente, filas);
+  }finally{ window._sufijoReporte = ''; }
 }
 
 // =====================================================================
@@ -37816,7 +37825,7 @@ async function generarTradeConfirmationPorvenirRVI(cliente, filas, opciones){
   }
 
   const buf = await wb.xlsx.writeBuffer();
-  await entregarReporteCliente(`TRADE_CONFIRMATION_PORVENIR_${(opts.fechaSlug||'')}.xlsx`, buf);
+  await entregarReporteCliente(`TRADE_CONFIRMATION_PORVENIR_${(opts.fechaSlug||'')}${window._sufijoReporte ? ' ' + window._sufijoReporte : ''}.xlsx`, buf);
 }
 
 // AVAL FIDUCIARIA pide TODO a 2 decimales, incluido el precio. No basta con
@@ -38029,7 +38038,7 @@ async function generarTradeConfirmationRVI(cliente, filas){
   // el banner/ficha con celdas combinadas.
   autofitColumnasRango(ws, filaHdr, filaFin, COLS, {min:8, max:44});
   const buf = await wb.xlsx.writeBuffer();
-  await entregarReporteCliente(`Trade Confirmation ${nombreCliente} ${fecha}.xlsx`, buf);
+  await entregarReporteCliente(`Trade Confirmation ${nombreCliente} ${fecha}${window._sufijoReporte ? ' ' + window._sufijoReporte : ''}.xlsx`, buf);
 }
 
 // =====================================================================
@@ -43977,7 +43986,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v427';
+const BUILD_ID = '2026-12-04 20:30 UTC · v428';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
