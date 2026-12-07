@@ -9683,7 +9683,7 @@ function renderFlujosDia(){
         <span style="width:110px;font-weight:600;">${f.especie}</span>
         <span style="flex:1;opacity:.85;">${_fdDetalle(f)}</span>
         <button class="btn small ghost" style="padding:1px 7px;"
-                onclick="quitarFlujoDia(${JSON.stringify(String(f.id))})">✕</button>
+                onclick="quitarFlujoDia('${String(f.id).replace(/\\/g,'\\\\').replace(/'/g,"\\'")}')">✕</button>
       </div>`).join('');
 
   const txt = _fdTextoBloomberg();
@@ -43972,7 +43972,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v425';
+const BUILD_ID = '2026-12-04 20:30 UTC · v426';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
