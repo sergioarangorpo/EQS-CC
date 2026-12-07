@@ -30268,7 +30268,12 @@ async function generarGenericoEquityDesdeOrdenes(cliente){
         saldo[i] -= q;
         if(q > 0) foliosDetalle.push({
           folio: f.folio, especie: f.especie, lado: f.lado, cantidad: q,
-          precio: f.precio, comPct: lineas[i].comPct, portNombre: lineas[i].portNombre,
+          // LA COMISIÓN ES LA DEL FOLIO, NO EL PROMEDIO DE LA ORDEN (Sergio,
+          // 07-dic). CAXDAC tenía bloque y pantalla en la misma orden y el
+          // detalle salió con 0,1453% en los diez folios. El consolidado sí
+          // va ponderado; el detalle va folio por folio, igual que el COR.
+          precio: f.precio, comPct: (f.marca === 'bloque' ? comBloque : comPantalla),
+          portNombre: lineas[i].portNombre,
         });
       });
     });
@@ -43972,7 +43977,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v426';
+const BUILD_ID = '2026-12-04 20:30 UTC · v427';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
