@@ -3093,6 +3093,7 @@
         <span style="margin-right:8px;">Arqueos</span>
         <button class="btn small purple" id="arqTabBtn-fidessa" onclick="arqueosTab('fidessa')">Fidessa Trades vs Folios</button>
         <button class="btn small ghost" id="arqTabBtn-orion" onclick="arqueosTab('orion')">Folios vs Orión</button>
+        <button class="btn small ghost" id="arqTabBtn-bolsa" onclick="arqueosTab('bolsa')">Bolsa vs Reportado</button>
       </div>
 
       <div id="arqTab-fidessa">
@@ -3124,6 +3125,21 @@
           <span id="orionStatus" class="field-note"></span>
         </div>
         <div id="orionBody"></div>
+      </div>
+
+      <!-- Bolsa vs lo reportado al cliente (Sergio, 09-dic) -->
+      <div id="arqTab-bolsa" style="display:none;"
+           ondragover="if(event.dataTransfer && [...event.dataTransfer.types].includes('Files')){event.preventDefault();this.style.outline='2px dashed var(--accent,#3b82f6)';}"
+           ondragleave="this.style.outline=''"
+           ondrop="this.style.outline='';if(event.dataTransfer && event.dataTransfer.files.length){event.preventDefault();bolsaArquear(event.dataTransfer.files);}">
+        <div class="field-note" style="margin-bottom:10px;">
+          Lo que quedó complementado en la bolsa contra lo que se le reportó a cada cliente. Sube (o arrastra aquí) el reporte que bajas de la bolsa.</div>
+        <div style="margin:0 0 14px;padding:12px 14px;border:1px solid var(--border,#2a3142);border-radius:8px;display:flex;gap:18px;align-items:flex-end;flex-wrap:wrap;">
+          <label class="field-note" style="display:block;">Reporte de la bolsa (.xls)<br><input type="file" id="bolsaFile" accept=".xls,.xlsx,.csv,.xml" style="font-size:12px;"></label>
+          <button class="btn small purple" onclick="bolsaArquear()">Arquear</button>
+          <span id="bolsaStatus" class="field-note"></span>
+        </div>
+        <div id="bolsaBody"></div>
       </div>
     </div>
 
@@ -15339,7 +15355,7 @@ async function arqueoExcel(){
 // =====================================================================
 let _arqueoYaCargado = false;
 function arqueosTab(cual){
-  ['fidessa','orion'].forEach(k=>{
+  ['fidessa','orion','bolsa'].forEach(k=>{
     const t = document.getElementById('arqTab-' + k), b = document.getElementById('arqTabBtn-' + k);
     if(t) t.style.display = (k === cual) ? '' : 'none';
     if(b){ b.classList.toggle('purple', k === cual); b.classList.toggle('ghost', k !== cual); }
@@ -15557,6 +15573,313 @@ function orionArqueoCalcular(orion, cor, trades, codigosMaestro){
               foliosMal:porFolio.filter(f=>f.problemas.length || f.portafoliosMal).length,
               clientesMal:new Set(porCliente.filter(a=>a.problemas.length).map(a=>a.cliente)).size,
               ok: !malas.length && !porFolio.some(f=>f.problemas.length) && !porCliente.some(a=>a.problemas.length) } };
+}
+
+// =====================================================================
+// ARQUEO CONTRA BOLSA (Sergio, 09-dic)
+// ---------------------------------------------------------------------
+// *"Comparar COR enviado a bolsa contra lo que le enviamos a nuestros
+//  clientes."* Se sube el reporte que se baja de la bolsa con lo
+// complementado (report_d_m_aaaa.xls, una línea por fracción) y se compara
+// contra lo REPORTADO al cliente ese día:
+//   1 · Por cliente, especie y lado: cantidad, precio promedio y comisión.
+//       Sirve SIEMPRE, también cuando el COR se complementó a mano (Skandia
+//       09-dic).
+//   2 · Por folio y deceval, contra las líneas del COR guardadas, cuando las
+//       hay; si no, por portafolio.
+// Lo complementado que no se reportó y lo reportado que no está en bolsa
+// salen aparte. Si un cliente cuadra completo, queda "en bolsa ✓" (se anota
+// en cargas_cor como generado_por BOLSA): apaga la alerta "sin cargar al COR"
+// aunque el archivo se haya armado a mano.
+//
+// PORTAFOLIOS DE REPORTE (Skandia BA/BP/BQ): en la app tienen decevales
+// inventados para el reporte; en bolsa van todos al 479006. El arqueo los
+// consolida en el deceval de bolsa antes de comparar.
+const DECEVAL_BOLSA = { '4790061': '479006', '4790062': '479006' };
+const _decBolsa = d => { const k = String(d||'').trim(); return DECEVAL_BOLSA[k] || k; };
+let _bolsa = null;
+
+// El archivo de bolsa es una hoja XML de Excel 2003 (SpreadsheetML) que el
+// navegador lee como texto. También se acepta CSV o xlsx con las mismas
+// columnas.
+function bolsaFilasDeTexto(txt){
+  const t = String(txt||'').replace(/^﻿/, '');
+  let filas = [];
+  if(/<Workbook[\s>]/i.test(t)){
+    const doc = new DOMParser().parseFromString(t, 'text/xml');
+    const NS = 'urn:schemas-microsoft-com:office:spreadsheet';
+    [...doc.getElementsByTagNameNS(NS, 'Row')].forEach(r=>{
+      const vals = [];
+      [...r.getElementsByTagNameNS(NS, 'Cell')].forEach(c=>{
+        const idx = c.getAttributeNS(NS, 'Index') || c.getAttribute('ss:Index');
+        if(idx){ while(vals.length < Number(idx) - 1) vals.push(''); }
+        const d = c.getElementsByTagNameNS(NS, 'Data')[0];
+        vals.push(d ? d.textContent : '');
+      });
+      filas.push(vals);
+    });
+  } else {
+    filas = (typeof _confCsvAFilas === 'function') ? _confCsvAFilas(t) : t.split(/\r?\n/).map(l=>l.split(','));
+  }
+  return filas;
+}
+function bolsaLeer(filas){
+  const limpia = v => String(v == null ? '' : v).replace(/[​-‍﻿]/g, '').trim();
+  const h = (filas[0] || []).map(x => limpia(x).toUpperCase());
+  const col = nom => h.findIndex(x => x === nom);
+  const c = { folio: col('FOLIO'), esp: col('INSTRUMENTO'), cv: col('C/V'), q: col('CANTIDAD'), px: col('PRECIO'),
+              com: col('COMISIÓN') >= 0 ? col('COMISIÓN') : col('COMISION'), dec: col('CTA. DECEVAL'),
+              doc: col('# DOCUMENTO'), est: col('ESTADO'), fecha: col('FECHA') };
+  if(c.folio < 0 || c.q < 0 || c.dec < 0) throw new Error('no reconozco el archivo: faltan las columnas Folio, Cantidad o Cta. Deceval');
+  const out = [];
+  filas.slice(1).forEach(r=>{
+    const folio = limpia(r[c.folio]).replace(/\D/g,'');
+    const q = Number(limpia(r[c.q]).replace(/,/g,''));
+    if(!folio || !q) return;
+    const f = limpia(r[c.fecha]).match(/(\d{2})\/(\d{2})\/(\d{4})/);
+    out.push({
+      tcn: folio.slice(-6), folio, especie: limpia(r[c.esp]).toUpperCase(),
+      lado: /^v/i.test(limpia(r[c.cv])) ? 'Venta' : 'Compra', cantidad: q,
+      precio: Number(limpia(r[c.px]).replace(/,/g,'')) || 0,
+      comPct: Number(limpia(r[c.com]).replace(/,/g,'')) || 0,
+      deceval: limpia(r[c.dec]), documento: limpia(r[c.doc]), estado: limpia(r[c.est]),
+      fecha: f ? `${f[3]}-${f[2]}-${f[1]}` : '',
+    });
+  });
+  return out;
+}
+
+// Deceval de bolsa de un portafolio del reporte, por su nombre: la ficha del
+// cliente, el maestro de decevales, los fondos de Skandia ("BA — …": por el ID)
+// y CATEGORIAS_DB.
+const _bolsaNorm = t => String(t||'').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Z0-9]/g,'');
+function _bolsaDecevalDePortafolio(cliente, nombre){
+  const n = _bolsaNorm(nombre);
+  if(!n) return '';
+  try{
+    const cfg = getClienteDB(cliente) || {};
+    const p = (cfg.portafolios || []).find(p => _bolsaNorm(p.nombre) === n);
+    if(p && p.deceval) return _decBolsa(p.deceval);
+  }catch(e){}
+  const m = Object.values(typeof _maestroDeceval === 'object' && _maestroDeceval ? _maestroDeceval : {})
+    .find(x => _bolsaNorm(x.portafolio) === n);
+  if(m && m.deceval) return _decBolsa(m.deceval);
+  if(/SKANDIA/i.test(cliente) && typeof SKANDIA_FONDOS !== 'undefined'){
+    const id = String(nombre).split(/\s+[—-]\s+/)[0].trim().toUpperCase();
+    const f = SKANDIA_FONDOS.find(f => String(f.id).toUpperCase() === id) ||
+              SKANDIA_FONDOS.find(f => _bolsaNorm(f.nombre) === n);
+    if(f && f.deceval) return _decBolsa(f.deceval);
+  }
+  if(typeof CATEGORIAS_DB !== 'undefined'){
+    const c = CATEGORIAS_DB.find(c => _bolsaNorm(c.nombre) === n);
+    if(c && c.deceval) return _decBolsa(c.deceval);
+  }
+  return '';
+}
+// Grupo (familia) de un deceval, para reconocer los demás portafolios del
+// mismo cliente aunque el reporte los nombre distinto.
+function _bolsaGrupoDeDeceval(d){
+  const k = String(d);
+  if(typeof CATEGORIAS_DB !== 'undefined'){
+    const c = CATEGORIAS_DB.find(c => String(c.deceval) === k);
+    if(c && c.grupo) return 'G:' + c.grupo;
+  }
+  const m = (typeof _maestroDeceval === 'object' && _maestroDeceval) ? _maestroDeceval[k] : null;
+  return m && m.client_book ? 'B:' + m.client_book : '';
+}
+// Decevales de cada cliente reportado: las líneas del COR del día, su ficha,
+// los portafolios que se le reportaron, las subcuentas de Protección y, por
+// familia, los demás decevales de su grupo.
+function _bolsaDecevalesDe(cliente, corDelDia, repCli){
+  const s = new Set();
+  (corDelDia||[]).filter(x => x.cliente === cliente).forEach(x => s.add(_decBolsa(x.deceval)));
+  try{
+    const cfg = getClienteDB(cliente) || {};
+    (cfg.portafolios || []).forEach(p => { if(p && p.deceval) s.add(_decBolsa(p.deceval)); });
+  }catch(e){}
+  (repCli||[]).forEach(r => { const d = _bolsaDecevalDePortafolio(cliente, r.portafolios); if(d) s.add(d); });
+  if(/PROTECCION/i.test(cliente) && typeof PROTECCION_SUBCUENTAS === 'object')
+    Object.values(PROTECCION_SUBCUENTAS).forEach(p => s.add(String(p.deceval)));
+  s.delete('');
+  return s;
+}
+
+function bolsaArqueoCalcular(bolsa, reportados, corDelDia){
+  let rep = (reportados||[]).filter(r => r.modulo === 'RVL' && Number(r.cantidad) > 0);
+  let clientes = [...new Set(rep.map(r => r.cliente))];
+  // deceval -> cliente
+  const decCli = {};
+  const grupoCli = {}, sinDecevales = new Set();
+  clientes.forEach(c => { const ds = _bolsaDecevalesDe(c, corDelDia, rep.filter(r => r.cliente === c));
+    if(!ds.size) sinDecevales.add(c);
+    ds.forEach(d => {
+    (decCli[d] = decCli[d] || new Set()).add(c);
+    const g = _bolsaGrupoDeDeceval(d); if(g) (grupoCli[g] = grupoCli[g] || new Set()).add(c);
+  }); });
+  const clientesDe = d => decCli[d] ? [...decCli[d]] : [...(grupoCli[_bolsaGrupoDeDeceval(d)] || [])];
+  const k3 = (c, e, l) => c + '|' + e + '|' + l;
+  const agg = {};
+  const nuevo = (c, e, l) => (agg[k3(c,e,l)] = agg[k3(c,e,l)] || { cliente:c, especie:e, lado:l, repQ:0, repV:0, repCom:0, bQ:0, bV:0, bCom:0, lineas:0, problemas:[] });
+  rep.forEach(r => { const a = nuevo(r.cliente, String(r.especie).toUpperCase(), r.lado);
+    a.repQ += Number(r.cantidad); a.repV += Number(r.cantidad) * Number(r.precio); a.repCom += Number(r.comision) || 0; });
+  const sinCliente = [];
+  bolsa.forEach(b => {
+    const cands = clientesDe(b.deceval);
+    const c = cands.find(x => agg[k3(x, b.especie, b.lado)]) || cands[0];
+    if(!c){ sinCliente.push(b); return; }
+    b.cliente = c;
+    const a = nuevo(c, b.especie, b.lado);
+    a.bQ += b.cantidad; a.bV += b.cantidad * b.precio; a.bCom += b.cantidad * b.precio * b.comPct / 100; a.lineas++;
+  });
+  // Los que no llevan COR (MLI, CITI…) no se complementan en bolsa: si no
+  // aparecen en el archivo, no son diferencia.
+  const conBolsa = new Set(bolsa.filter(b => b.cliente).map(b => b.cliente));
+  const fuera = new Set(clientes.filter(c => !conBolsa.has(c) &&
+    (sinDecevales.has(c) || (typeof clienteLlevaCOR === 'function' && !clienteLlevaCOR(c)))));
+  if(fuera.size){
+    clientes = clientes.filter(c => !fuera.has(c)); rep = rep.filter(r => !fuera.has(r.cliente));
+    Object.keys(agg).forEach(k => { if(fuera.has(agg[k].cliente)) delete agg[k]; });
+  }
+  const porCliente = Object.values(agg).sort((x,y)=> x.cliente.localeCompare(y.cliente) || x.especie.localeCompare(y.especie));
+  porCliente.forEach(a => {
+    if(!a.repQ) a.problemas.push('complementado en bolsa y NO reportado');
+    else if(!a.bQ) a.problemas.push('reportado y NO está en bolsa');
+    else {
+      if(a.repQ !== a.bQ) a.problemas.push(`cantidad ${a.repQ.toLocaleString('es-CO')} reportada vs ${a.bQ.toLocaleString('es-CO')} en bolsa`);
+      const pr = a.repV / a.repQ, pb = a.bV / a.bQ;
+      if(Math.abs(pr - pb) > 0.005) a.problemas.push(`precio promedio ${pr.toFixed(4)} vs ${pb.toFixed(4)}`);
+      if(Math.abs(a.repCom - a.bCom) > Math.max(2, a.repCom * 1e-5))
+        a.problemas.push(`comisión $${Math.round(a.repCom).toLocaleString('es-CO')} vs $${Math.round(a.bCom).toLocaleString('es-CO')}`);
+    }
+  });
+  // Nivel 2: por folio y deceval contra el COR guardado; si no hay COR del
+  // cliente, por portafolio (deceval) contra el reporte.
+  const porFolio = [], notasPortafolio = [];
+  clientes.forEach(c => {
+    const corC = (corDelDia||[]).filter(x => x.cliente === c);
+    const bC = bolsa.filter(b => b.cliente === c);
+    const m = {};
+    const k = (f, d, l) => f + '|' + d + '|' + l;
+    if(corC.length){
+      corC.forEach(x => { const kk = k(String(x.folio).slice(-6), _decBolsa(x.deceval), x.cv === 'V' ? 'Venta' : 'Compra');
+        (m[kk] = m[kk] || { cliente:c, nivel:'folio', folio:String(x.folio).slice(-6), deceval:_decBolsa(x.deceval), lado: x.cv === 'V' ? 'Venta' : 'Compra', especie:x.nemotecnico, rep:0, bol:0, comRep:Number(x.comision), comBol:null }).rep += Number(x.cantidad_fraccion); });
+      bC.forEach(b => { const kk = k(b.tcn, b.deceval, b.lado);
+        const o = (m[kk] = m[kk] || { cliente:c, nivel:'folio', folio:b.tcn, deceval:b.deceval, lado:b.lado, especie:b.especie, rep:0, bol:0, comRep:null, comBol:null });
+        o.bol += b.cantidad; o.comBol = b.comPct; });
+    } else {
+      // Si algún portafolio reportado no tiene deceval conocido, no se puede
+      // comparar por portafolio: queda el nivel 1 y una nota.
+      const sinDec = [...new Set(rep.filter(r => r.cliente === c && !_bolsaDecevalDePortafolio(c, r.portafolios)).map(r => r.portafolios))];
+      if(sinDec.length){ notasPortafolio.push(`${c}: sin deceval para ${sinDec.join(', ')} — solo se compara por especie`); return; }
+      rep.filter(r => r.cliente === c).forEach(r => {
+        const d = _bolsaDecevalDePortafolio(c, r.portafolios);
+        const kk = k('—', d, r.lado) + '|' + r.especie;
+        (m[kk] = m[kk] || { cliente:c, nivel:'portafolio', folio:'—', deceval:d, lado:r.lado, especie:String(r.especie).toUpperCase(), rep:0, bol:0, comRep:null, comBol:null }).rep += Number(r.cantidad);
+      });
+      if(Object.keys(m).length) bC.forEach(b => { const kk = k('—', b.deceval, b.lado) + '|' + b.especie;
+        (m[kk] = m[kk] || { cliente:c, nivel:'portafolio', folio:'—', deceval:b.deceval, lado:b.lado, especie:b.especie, rep:0, bol:0, comRep:null, comBol:null }).bol += b.cantidad; });
+    }
+    Object.values(m).forEach(o => {
+      o.problemas = [];
+      if(o.rep !== o.bol) o.problemas.push(`cantidad ${o.rep.toLocaleString('es-CO')} vs ${o.bol.toLocaleString('es-CO')}`);
+      if(o.comRep != null && o.comBol != null && Math.abs(o.comRep - o.comBol) > 1e-6) o.problemas.push(`comisión ${o.comRep}% vs ${o.comBol}%`);
+      porFolio.push(o);
+    });
+  });
+  const noComplementadas = bolsa.filter(b => b.estado && !/complementad/i.test(b.estado));
+  const clientesOk = clientes.filter(c => porCliente.filter(a => a.cliente === c).every(a => !a.problemas.length) &&
+                                          porFolio.filter(o => o.cliente === c).every(o => !o.problemas.length));
+  return { porCliente, porFolio, sinCliente, noComplementadas, clientesOk, clientes, notasPortafolio,
+           ok: porCliente.every(a => !a.problemas.length) && porFolio.every(o => !o.problemas.length) && !sinCliente.length && !noComplementadas.length };
+}
+
+async function bolsaArquear(files){
+  const st = document.getElementById('bolsaStatus'), body = document.getElementById('bolsaBody');
+  const inp = document.getElementById('bolsaFile');
+  const file = (files && files[0]) || (inp && inp.files && inp.files[0]);
+  if(!file){ st.innerHTML = '<span style="color:var(--sell);">Elige o arrastra el reporte de la bolsa.</span>'; return; }
+  try{
+    st.textContent = 'Leyendo el reporte de la bolsa…';
+    let filas;
+    if(/\.xlsx$/i.test(file.name)){
+      const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
+      filas = []; wb.worksheets[0].eachRow({includeEmpty:true}, (r, n) => { filas[n-1] = r.values.slice(1).map(v => v && v.text ? v.text : v); });
+      filas = filas.map(x => x || []);
+    } else filas = bolsaFilasDeTexto(await file.text());
+    const bolsa = bolsaLeer(filas);
+    if(!bolsa.length){ st.innerHTML = '<span style="color:var(--sell);">El archivo no trae líneas.</span>'; return; }
+    const fecha = bolsa[0].fecha || _hoyISO();
+    st.textContent = `Bolsa: ${bolsa.length} líneas del ${fmtFechaCorta(fecha)}. Leyendo lo reportado…`;
+    const [rep, cor] = await Promise.all([
+      supaFetchTodo('reportes_generados', `fecha=eq.${fecha}&modulo=eq.RVL&order=id.asc`),
+      supaFetchTodo('cor_lineas', `fecha=eq.${fecha}&order=folio.asc,clave.asc`) ]);
+    _bolsa = bolsaArqueoCalcular(bolsa, ultimaVersionPorLinea(rep), cor);
+    _bolsa.fecha = fecha; _bolsa.archivo = file.name; _bolsa.n = bolsa.length;
+    st.textContent = '';
+    // "En bolsa ✓": el cliente que cuadra completo queda marcado, solo hoy y
+    // solo si no se había cargado ya el COR desde la app.
+    if(fecha === _hoyISO()){
+      const marcar = _bolsa.clientesOk.filter(c => vecesCargadoCOR('RVL', c) === 0);
+      if(marcar.length){
+        try{
+          await guardarEnLotesSupabase('cargas_cor', marcar.map(c => ({ fecha, modulo:'RVL', cliente:c, version:1,
+            n_filas: _bolsa.porCliente.filter(a => a.cliente === c).reduce((s,a)=>s + a.lineas, 0), generado_por:'BOLSA' })));
+          await cargarRegistroCOR(); renderModuloReportes();
+          _bolsa.marcados = marcar;
+        }catch(e){ console.warn('No se pudo marcar en bolsa:', e.message); }
+      }
+    }
+    bolsaRender();
+  }catch(e){
+    st.innerHTML = `<span style="color:var(--sell);">No se pudo arquear: ${_esc(e.message)}</span>`;
+  }finally{ if(inp) inp.value = ''; }
+}
+
+function bolsaRender(){
+  const el = document.getElementById('bolsaBody'), A = _bolsa;
+  if(!el || !A) return;
+  const n = v => (Number(v) || 0).toLocaleString('es-CO', { maximumFractionDigits:2 });
+  const malC = A.porCliente.filter(a => a.problemas.length), malF = A.porFolio.filter(o => o.problemas.length);
+  let h = A.ok
+    ? `<div style="padding:14px 16px;border-radius:8px;background:rgba(34,197,94,.12);border:1px solid var(--buy);font-weight:700;color:var(--buy);">
+         ✓ Bolsa cuadra con lo reportado · ${fmtFechaCorta(A.fecha)} · ${A.n} líneas · ${A.clientes.length} cliente(s).</div>`
+    : `<div style="padding:14px 16px;border-radius:8px;background:rgba(239,68,68,.10);border:1px solid var(--sell);">
+         <b style="color:var(--sell);">⚠ Hay diferencias entre bolsa y lo reportado</b> · ${fmtFechaCorta(A.fecha)} ·
+         ${malC.length} por cliente · ${malF.length} por folio/portafolio · ${A.sinCliente.length} línea(s) de bolsa sin cliente reportado
+         ${A.noComplementadas.length ? ' · ' + A.noComplementadas.length + ' sin complementar' : ''}.</div>`;
+  if(A.marcados && A.marcados.length)
+    h += `<div class="field-note" style="margin-top:8px;color:var(--buy);">Quedaron "en bolsa ✓": ${A.marcados.map(_esc).join(' · ')}.</div>`;
+  h += `<div class="field-note" style="margin:14px 0 6px;font-weight:700;">1 · Por cliente, especie y lado</div>
+    <table><thead><tr><th>Cliente</th><th>Especie</th><th>Lado</th><th class="num">Reportado</th><th class="num">Bolsa</th><th class="num">Comisión rep.</th><th class="num">Comisión bolsa</th><th>Estado</th></tr></thead><tbody>`;
+  A.porCliente.forEach(a => {
+    const mal = a.problemas.length;
+    h += `<tr><td>${_esc(a.cliente)}</td><td class="mono-id">${_esc(a.especie)}</td><td>${a.lado}</td><td class="num">${n(a.repQ)}</td><td class="num">${n(a.bQ)}</td>
+      <td class="num">${n(Math.round(a.repCom))}</td><td class="num">${n(Math.round(a.bCom))}</td>
+      <td style="color:${mal ? 'var(--sell)' : 'var(--buy)'};font-weight:700;">${mal ? '✗ ' + _esc(a.problemas.join(' · ')) : '✓'}</td></tr>`;
+  });
+  h += '</tbody></table>';
+  if(malF.length){
+    h += `<div class="field-note" style="margin:14px 0 6px;font-weight:700;">2 · Folios / portafolios con diferencia (${malF.length})</div>
+      <table><thead><tr><th>Cliente</th><th>Folio</th><th>Deceval</th><th>Especie</th><th>Lado</th><th class="num">Reportado</th><th class="num">Bolsa</th><th>Qué pasa</th></tr></thead><tbody>`;
+    malF.forEach(o => { h += `<tr><td>${_esc(o.cliente)}</td><td class="mono-id">${o.folio}</td><td class="mono-id">${_esc(o.deceval)}</td><td class="mono-id">${_esc(o.especie)}</td><td>${o.lado}</td>
+      <td class="num">${n(o.rep)}</td><td class="num">${n(o.bol)}</td><td style="color:var(--sell);">${_esc(o.problemas.join(' · '))}</td></tr>`; });
+    h += '</tbody></table>';
+  } else if(A.porFolio.length){
+    h += `<div class="field-note" style="margin-top:10px;color:var(--buy);">2 · ${A.porFolio.length} combinaciones de folio/portafolio y deceval cuadran.</div>`;
+  }
+  if(A.notasPortafolio && A.notasPortafolio.length)
+    h += `<div class="field-note" style="margin-top:8px;">${A.notasPortafolio.map(_esc).join('<br>')}</div>`;
+  if(A.sinCliente.length){
+    const g = {};
+    A.sinCliente.forEach(b => { const k = b.deceval + '|' + b.documento + '|' + b.especie + '|' + b.lado; (g[k] = g[k] || {...b, cantidad:0, lineas:0}); g[k].cantidad += b.cantidad; g[k].lineas++; });
+    h += `<div class="field-note" style="margin:14px 0 6px;font-weight:700;color:var(--warn,#f59e0b);">3 · En bolsa y sin cliente reportado ese día (${A.sinCliente.length} línea(s))</div>
+      <table><thead><tr><th>Deceval</th><th>Documento</th><th>Especie</th><th>Lado</th><th class="num">Cantidad</th><th class="num">Líneas</th></tr></thead><tbody>` +
+      Object.values(g).map(b => `<tr><td class="mono-id">${_esc(b.deceval)}</td><td class="mono-id">${_esc(b.documento)}</td><td class="mono-id">${_esc(b.especie)}</td><td>${b.lado}</td><td class="num">${n(b.cantidad)}</td><td class="num">${b.lineas}</td></tr>`).join('') +
+      '</tbody></table>';
+  }
+  if(A.noComplementadas.length)
+    h += `<div class="field-note" style="margin-top:10px;color:var(--sell);">${A.noComplementadas.length} línea(s) en bolsa sin estado "Complementada": ${[...new Set(A.noComplementadas.map(b=>b.estado))].map(_esc).join(', ')}.</div>`;
+  el.innerHTML = h;
 }
 
 async function orionArquear(){
@@ -19702,7 +20025,12 @@ function vecesCargadoCOR(modulo, cliente){
 }
 
 function badgeCargaCOR(modulo, cliente){
+  // Si no lleva COR no hay nada que cargar (CITI, 09-dic).
+  if(modulo === 'RVL' && typeof clienteLlevaCOR === 'function' && !clienteLlevaCOR(cliente))
+    return '<span style="color:var(--text-dim,#8b93a7);font-size:10px;letter-spacing:.3px;" title="Este cliente no se complementa en el COR.">NO LLEVA COR</span>';
   const n = vecesCargadoCOR(modulo, cliente);
+  if(n && (_cargasCOR||[]).some(x => x.modulo === modulo && x.cliente === cliente && x.generado_por === 'BOLSA'))
+    return '<span style="color:var(--buy,#22c55e);font-size:10px;letter-spacing:.3px;" title="Verificado contra el reporte de la bolsa en Herramientas → Arqueos.">● EN BOLSA ✓</span>';
   if(!n) return '<span style="color:var(--amber,#f59e0b);font-size:10px;letter-spacing:.3px;" ' +
                 'title="Todavía no se ha bajado el archivo del COR para este cliente.">SIN CARGAR</span>';
   return `<span style="color:var(--buy,#22c55e);font-size:10px;letter-spacing:.3px;" ` +
@@ -19720,6 +20048,9 @@ function badgeCargaCOR(modulo, cliente){
 // Conduce, no bloquea: el reporte al cliente no se toca.
 function faltaCORDe(cli, filasRep){
   if(typeof clienteLlevaCOR !== 'function' || !clienteLlevaCOR(cli)) return [];
+  // Verificado contra el reporte de la bolsa (Arqueos → Bolsa): el COR se
+  // complementó, aunque haya sido a mano.
+  if((_cargasCOR||[]).some(x => x.modulo === 'RVL' && x.cliente === cli && x.generado_por === 'BOLSA')) return [];
   const cfg = getClienteDB(cli) || {};
   const nombres = new Set([String(cli), String(cfg.nombre || cli)]);
   const norm = t => String(t||'').toUpperCase().trim();
@@ -25759,7 +26090,10 @@ function renderDashPendientes(){
   const sinLlevar = mkt => {
     const puesto = mkt === 'RVI' ? 'BO' : mkt;
     return [...new Set((_reportesGenerados||[]).filter(r=>r.modulo===mkt).map(r=>r.cliente))]
-      .filter(c=>_vaAlCOR(c) && vecesCargadoCOR(puesto, c) === 0);
+      .filter(c=>_vaAlCOR(c) && vecesCargadoCOR(puesto, c) === 0)
+      // RVL: solo los que LLEVAN COR. CITI, BNP, Credibolsa y CRGS salían como
+      // "sin cargar al COR" y nunca se iba a poder cerrar (Sergio, 09-dic).
+      .filter(c=> mkt !== 'RVL' || typeof clienteLlevaCOR !== 'function' || clienteLlevaCOR(c));
   };
   const corRVL = sinLlevar('RVL'), boRVI = sinLlevar('RVI'), boFX = sinLlevar('FX');
 
@@ -44578,7 +44912,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v430';
+const BUILD_ID = '2026-12-04 20:30 UTC · v431';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
