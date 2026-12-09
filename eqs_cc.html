@@ -20707,11 +20707,27 @@ async function guardarCorLineasDeReporte(modulo, claveCli, loteDet, version, lot
 
   const porFolioPort = {};
   const sinPortafolio = [];
+  // EL NOMBRE DEL CLIENTE NO ES UN PORTAFOLIO (Sergio, 09-dic).
+  // ---------------------------------------------------------------------
+  // El calce por "contiene" aceptaba "PORVENIR" (la cuenta de EMSX) y lo
+  // emparejaba con "Táctico Porvenir": 100.000 PFCIBEST de Cesantías se
+  // complementaron en el 2100819. Un nombre vacío hacía lo mismo con el
+  // primero de la lista. Con UN solo portafolio con deceval no hay duda y se
+  // sigue como siempre; con varios, el nombre vacío o el del cliente no
+  // resuelven nada y la línea queda en "sin portafolio" (se avisa, no se
+  // inventa).
+  const _nomsCli = new Set([norm(nombreCli), norm(claveCli), norm(cfg.nombre)].filter(Boolean));
+  const _variosPorts = ports.filter(x => String(x.deceval||'').trim()).length > 1;
+  const _nomNoSirve = nom => _variosPorts && (!norm(nom) || _nomsCli.has(norm(nom)));
   (_lineas||[]).forEach(f=>{
     const q = Number(f.cantidad) || 0;
     if(!q) return;
     const nomPort = f.portNombre || (f.portafolio && f.portafolio.nombre) || String(f.portafolio||'');
-    const port = ports.find(x=>norm(x.nombre) === norm(nomPort) && String(x.deceval||'').trim()) ||
+    // El calce EXACTO sí vale aunque el portafolio se llame como el cliente
+    // (BANCO BTG PACTUAL CAYMAN BRANCH); lo que no vale es adivinar.
+    const _exacto = ports.find(x=>norm(x.nombre) === norm(nomPort) && String(x.deceval||'').trim());
+    if(!_exacto && _nomNoSirve(nomPort)){ sinPortafolio.push(nomPort || '(sin portafolio)'); return; }
+    const port = _exacto ||
                  ports.find(x=>String(x.deceval||'').trim() &&
                                (norm(x.nombre).includes(norm(nomPort)) ||
                                 norm(nomPort).includes(norm(x.nombre)))) ||
@@ -31849,13 +31865,36 @@ async function generarReporte(){
     // portafolio del Instruction como siempre.
     const hayReparto = !!loteDetPorv;
     if(_frenoCuadreFolios('PORVENIR', loteDet, hayReparto ? loteDetPorv : loteDet)) return;
+    // UN SOLO PORTAFOLIO PARA REPORTE, COR Y REGISTRO (Sergio, 09-dic).
+    // ---------------------------------------------------------------------
+    // El 09-dic la orden venía con "CESANTIAS": el reporte salió bien en
+    // Cesantías LP, pero al COR y al registro les llegaban los folios SIN ese
+    // portafolio. El COR calzó la cuenta de EMSX ("PORVENIR") con "Táctico
+    // Porvenir" y se complementaron 100.000 PFCIBEST en el 2100819; el
+    // registro tomó el primero de la lista (Acciones Ecopetrol) con comisión
+    // $0. Ahora cada folio sale marcado con el portafolio que usa el reporte,
+    // y eso es lo que reciben los tres. Si alguno no se resuelve, no se genera.
+    const _porvPortReporte = f => {
+      const nom = f.portNombre || (f.portafolioObj && f.portafolioObj.nombre);
+      return (nom && PORVENIR_PORTAFOLIOS.find(p=>p.nombre===nom)) || _porvPortDeFolio(f);
+    };
+    const _porvLote = (hayReparto ? loteDetPorv : loteDet).map(f=>{
+      const p = _porvPortReporte(f);
+      return p ? { ...f, portNombre: p.nombre } : f;
+    });
+    {
+      const _sinPort = _porvLote.filter(f => Number(f.cantidad) > 0 && !f.portNombre);
+      if(_sinPort.length){
+        alert('No se generó el reporte de PORVENIR: no se reconoció el portafolio de ' +
+              _sinPort.length + ' folio(s):\n\n' +
+              [...new Set(_sinPort.map(f=>`   ${f.especie} ${f.lado} · orden ${f.parentOrderId||'—'}`))].join('\n') +
+              '\n\nRevisa el Instruction de la orden o asigna el portafolio a mano.');
+        return;
+      }
+    }
     await generarReportePorvenir(cliente, hayReparto ? loteDetPorv : loteDet, {
       comUnica,
-      portPorFolio: hayReparto ? (f => {
-        // El folio ya viene con su portafolio asignado desde el reparto.
-        const nom = f.portNombre || (f.portafolioObj && f.portafolioObj.nombre);
-        return nom ? (PORVENIR_PORTAFOLIOS.find(p=>p.nombre===nom) || null) : _porvPortDeFolio(f);
-      }) : null,
+      portPorFolio: _porvPortReporte,
       traderPorPort: window._porvTraderPorPort || {},
       cumplimiento: window._porvCumplimiento || 'T+2',
       medio: window._porvMedio || 'BBL',
@@ -31868,8 +31907,9 @@ async function generarReporte(){
     // reparto manual salen de `seleccionados`, que no trae `comisionPct`, y el
     // COR guardaba 0 en todas las líneas (5, 9, 13, 18-nov y 3-dic). El reporte
     // usa `comUnica`; el COR ahora también.
+    const _porvLoteCom = _conComisionVista(_porvLote, comUnica);
     const nuevas = await registrarLoteRVLConCOR(cliente, loteOps, version, loteDet,
-      _conComisionVista(hayReparto ? loteDetPorv : loteDet, comUnica));
+      _porvLoteCom, _porvLoteCom);
     avisoLoteGenerado(cliente, loteDet, version, nuevas, 'CREDICORPCAPITAL-PORVENIR + Archivo plano');
     renderFidessaTradesPanel();
   } else if(formato === 'horz'){
@@ -33298,8 +33338,8 @@ function revisarComisiones(cliente, folios){
 // sin tocarlo. `loteOps` solo se sigue pasando donde el reporte del cliente SÍ
 // reparte —COLFONDOS—, porque ahí los dos caminos usan la misma función con
 // las mismas entradas y dan idéntico.
-async function registrarLoteRVLConCOR(cliente, loteOps, version, loteDet, corDetalle){
-  const nuevas = await registrarLoteRVL(cliente, loteOps, version);
+async function registrarLoteRVLConCOR(cliente, loteOps, version, loteDet, corDetalle, baseRegistro){
+  const nuevas = await registrarLoteRVL(cliente, loteOps, version, baseRegistro);
   try{
     if(typeof guardarCorLineasDeReporte === 'function'){
       // Con `corDetalle` el COR escribe ESO y nada más. Sin él, el camino de
@@ -33313,13 +33353,16 @@ async function registrarLoteRVLConCOR(cliente, loteOps, version, loteDet, corDet
   return nuevas;
 }
 
-async function registrarLoteRVL(cliente, loteOps, version){
+async function registrarLoteRVL(cliente, loteOps, version, baseRegistro){
   // Respaldo: si no llegó el reparto (`loteOps` vacío) pero sí hay folios
   // seleccionados, se arma desde ellos. El archivo se generaba bien pero el
   // cliente no quedaba registrado y no aparecía en el módulo Reportes
   // (Sergio, 08-sep).
   if((!loteOps || !loteOps.length) && typeof getFiltrados === 'function'){
-    const sel = getFiltrados().filter(f=>selectedFolios.has(f.id));
+    // `baseRegistro`: los folios EXACTOS que vio el cliente, con su portafolio y
+    // su comisión (Porvenir, 09-dic). Sin él, lo seleccionado en pantalla.
+    const sel = (baseRegistro && baseRegistro.length) ? baseRegistro
+              : getFiltrados().filter(f=>selectedFolios.has(f.id));
     const base = sel.length ? sel : getFiltrados();
     const cfgR = getClienteDB(cliente) || {};
     const portDef = (cfgR.portafolios||[]).find(p=>p.id === cfgR.autoPortafolio) ||
@@ -44912,7 +44955,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v431';
+const BUILD_ID = '2026-12-04 20:30 UTC · v432';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
