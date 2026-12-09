@@ -3354,9 +3354,13 @@
                 style="width:100%;">📥 Archivo del COR</button>
       </div>
 
-      <div style="flex:1;min-width:300px;padding:12px 14px;background:var(--bg-2,#161b26);
+      <div id="cardRVIRep" style="flex:1;min-width:300px;padding:12px 14px;background:var(--bg-2,#161b26);
                   border:1px solid var(--border,#232938);border-radius:8px;
-                  display:flex;flex-direction:column;">
+                  display:flex;flex-direction:column;"
+           ondragover="if(event.dataTransfer && [...event.dataTransfer.types].includes('Files')){event.preventDefault();this.style.outline='2px dashed var(--accent,#3b82f6)';}"
+           ondragleave="this.style.outline=''"
+           ondrop="this.style.outline='';if(event.dataTransfer && event.dataTransfer.files.length){event.preventDefault();cargarConfirmacionesArchivos(event.dataTransfer.files);}"
+           title="Puedes arrastrar aquí las confirmaciones de los brokers (xlsx, csv o pdf)">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
           <span style="font-size:13px;font-weight:700;">RVI / RFI</span>
           <span style="display:inline-flex;align-items:center;gap:6px;">
@@ -3371,8 +3375,8 @@
           <!-- Confirmaciones de los brokers: la planilla se compara al centavo
                contra ellas (Sergio, 07-dic). -->
           <button class="btn small ghost" onclick="document.getElementById('inpConfBroker').click()"
-                  title="Sube las confirmaciones de los brokers (xlsx o csv) para comparar nuestra pata al centavo">📎 Confirmaciones</button>
-          <input type="file" id="inpConfBroker" accept=".xlsx,.xls,.csv" multiple style="display:none"
+                  title="Sube o arrastra al cuadro las confirmaciones de los brokers (xlsx, csv o pdf) para comparar nuestra pata al centavo">📎 Confirmaciones</button>
+          <input type="file" id="inpConfBroker" accept=".xlsx,.xls,.csv,.pdf" multiple style="display:none"
                  onchange="cargarConfirmacionesBroker(this)">
         </div>
         <div id="fichasRVI" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;min-height:24px;"></div>
@@ -21286,6 +21290,7 @@ function _confBrokerDeTexto(txt, archivo){
   if(/FLOW TRADERS|FLOW_TRADERS|COUNTERPARTY DIRECTION/.test(t)) return 'FLWU';
   if(/CREDETF|VIRTU|\bNITE\b/.test(t)) return 'VIRT';
   if(/TCR_CREDICORP|BTG/.test(t)) return 'BTG';
+  if(/TFS DERIVATIVES|TRADITION/.test(t)) return 'TFSC';
   return '';
 }
 // ¿El broker de la confirmación es el de la fila de la planilla?
@@ -21294,6 +21299,7 @@ function _confMismoBroker(conf, fila){
   if(!a) return true;                                   // no se pudo saber: no se juzga
   if(a === 'BTG') return /^BTG/.test(b);
   if(a === 'JRFE') return b === 'JRFE' || b === 'JSES';
+  if(a === 'TFSC') return /^TFS/.test(b);               // Tradition: TFSC o TFSR
   return a === b;
 }
 function _confNum(v){
@@ -21402,8 +21408,89 @@ function _confCsvAFilas(txt){
   return filas;
 }
 
+// ---------------------------------------------------------------------
+// PDF (Tradition / TFS Derivatives, 09-dic). El lector de arriba solo leía
+// Excel y CSV: el PDF de Tradition salió "con problema" y el aviso igual dijo
+// "todo cuadra" porque solo comparó lo que sí leyó. Ahora se extrae el texto
+// del PDF (pdf.js, se carga solo la primera vez) y se lee la confirmación:
+//   "You have SOLD" · "12,500 shares in … at a price of USD 4.7279"
+//   "Settlement due on 11 December 2026" · "Gross consideration: USD …"
+//   "Charges: USD …" (= comisión) · "Net Consideration: USD …" · "ISIN Code: …"
+const _CONF_MESES = {january:1,february:2,march:3,april:4,may:5,june:6,july:7,august:8,september:9,october:10,november:11,december:12,
+                     enero:1,febrero:2,marzo:3,abril:4,mayo:5,junio:6,julio:7,agosto:8,septiembre:9,octubre:10,noviembre:11,diciembre:12};
+function _confFechaTexto(d, m, y){
+  const mm = _CONF_MESES[String(m||'').toLowerCase()];
+  return mm ? `${y}-${String(mm).padStart(2,'0')}-${String(d).padStart(2,'0')}` : '';
+}
+function leerConfirmacionPDFTexto(texto, archivo){
+  const t = String(texto||'').replace(/\s+/g, ' ');
+  const broker = /TFS DERIVATIVES|TRADITION/i.test(t) ? 'TFSC' : _confBrokerDeTexto(t, archivo);
+  const ops = [];
+  // Puede venir más de una confirmación en el mismo PDF: se parte por "You have".
+  const bloques = t.split(/(?=You have (?:SOLD|BOUGHT))/i).filter(b => /You have (SOLD|BOUGHT)/i.test(b));
+  const num = s => Number(String(s||'').replace(/,/g,''));
+  bloques.forEach(b => {
+    const lado = /You have SOLD/i.test(b) ? 'VENTA' : 'COMPRA';
+    const mq = b.match(/([\d,]+(?:\.\d+)?)\s+shares in (.+?) at a price of\s+[A-Z]{3}\s+([\d,]+(?:\.\d+)?)/i);
+    if(!mq) return;
+    const qty = num(mq[1]), px = num(mq[3]);
+    const mg = b.match(/Gross consideration:?\s*[A-Z]{3}\s*([\d,]+(?:\.\d+)?)/i);
+    const mc = b.match(/(?:Charges|Commission):?\s*[A-Z]{3}\s*([\d,]+(?:\.\d+)?)/i);
+    const mn = b.match(/Net Consideration:?\s*[A-Z]{3}\s*([\d,]+(?:\.\d+)?)/i);
+    const ms = b.match(/Settlement due on (\d{1,2}) ([A-Za-z]+) (\d{4})/i);
+    const mt = b.match(/Traded on (\d{1,2}) ([A-Za-z]+) (\d{4})/i);
+    const mi = b.match(/ISIN Code:?\s*([A-Z]{2}[A-Z0-9]{9}\d)/i);
+    const gross = mg ? num(mg[1]) : redondear(qty * px, 2);
+    const com = mc ? num(mc[1]) : 0;
+    const net = mn ? num(mn[1]) : (lado === 'VENTA' ? gross - com : gross + com);
+    // Lo que no es comisión entre bruto y neto se toma como fees.
+    const fees = redondear(Math.abs((lado === 'VENTA' ? gross - net : net - gross)) - com, 2);
+    ops.push({ broker, archivo, lado, qty, px, gross: redondear(gross,2), com: redondear(com,2),
+               fees: Math.abs(fees) < 0.005 ? 0 : fees, net: redondear(net,2), sym: '',
+               isin: mi ? mi[1].toUpperCase() : '', cusip: '',
+               td: mt ? _confFechaTexto(mt[1], mt[2], mt[3]) : '', sd: ms ? _confFechaTexto(ms[1], ms[2], ms[3]) : '' });
+  });
+  return { broker, ops, error: ops.length ? '' : 'No encontré una confirmación en el texto del PDF.' };
+}
+let _pdfjsListo = null;
+function _cargarPdfJs(){
+  if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if(_pdfjsListo) return _pdfjsListo;
+  // Dos fuentes del mismo pdf.js 3.11.174: si la primera no carga, la segunda.
+  const FUENTES = ['https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/',
+                   'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/'];
+  _pdfjsListo = new Promise((ok, mal) => {
+    const intentar = i => {
+      if(i >= FUENTES.length){ _pdfjsListo = null; mal(new Error('no se pudo cargar el lector de PDF')); return; }
+      const s = document.createElement('script');
+      s.src = FUENTES[i] + 'pdf.min.js';
+      s.onload = () => {
+        try{ window.pdfjsLib.GlobalWorkerOptions.workerSrc = FUENTES[i] + 'pdf.worker.min.js'; }catch(e){}
+        ok(window.pdfjsLib);
+      };
+      s.onerror = () => { s.remove(); intentar(i + 1); };
+      document.head.appendChild(s);
+    };
+    intentar(0);
+  });
+  return _pdfjsListo;
+}
+async function _confTextoPDF(file){
+  const lib = await _cargarPdfJs();
+  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  let txt = '';
+  for(let p = 1; p <= doc.numPages; p++){
+    const c = await (await doc.getPage(p)).getTextContent();
+    txt += ' ' + c.items.map(i => i.str).join(' ');
+  }
+  return txt;
+}
+
 async function _confLeerArchivo(file){
   const nombre = file.name || '';
+  if(/\.pdf$/i.test(nombre)){
+    return leerConfirmacionPDFTexto(await _confTextoPDF(file), nombre);
+  }
   if(/\.csv$/i.test(nombre)){
     return leerConfirmacionBroker(_confCsvAFilas(await file.text()), nombre);
   }
@@ -21424,6 +21511,11 @@ async function _confLeerArchivo(file){
 
 async function cargarConfirmacionesBroker(input){
   const files = [...(input && input.files || [])];
+  if(input) input.value = '';
+  return cargarConfirmacionesArchivos(files);
+}
+async function cargarConfirmacionesArchivos(files){
+  files = [...(files || [])];
   if(!files.length) return;
   const errores = [];
   for(const f of files){
@@ -21435,13 +21527,16 @@ async function cargarConfirmacionesBroker(input){
       _confBroker = _confBroker.filter(x => x.archivo !== f.name).concat(r.ops);
     }catch(e){ errores.push(`${f.name}: ${e.message}`); }
   }
-  input.value = '';
   renderConfBrokerRVI();
   const res = compararConfirmacionesBroker();
   let msg = `Confirmaciones cargadas: ${_confBroker.length} operación(es) de ${[...new Set(_confBroker.map(x=>x.archivo))].length} archivo(s).\n\n`;
+  // "TODO CUADRA" SOLO SI TODOS LOS BROKERS TIENEN CONFIRMACIÓN LEÍDA (09-dic):
+  // con el PDF de Tradition sin leer, el aviso dijo "todo cuadra" porque solo
+  // había comparado CCSI.
   msg += res.dif.length ? `⚠ ${res.dif.length} diferencia(s) contra la planilla:\n\n` + res.dif.slice(0,15).map(d=>'• ' + d).join('\n') +
                           (res.dif.length > 15 ? `\n… y ${res.dif.length - 15} más.` : '')
-                        : '✓ Todo cuadra al centavo contra la planilla.';
+         : res.sinConf.length ? `✓ Cuadra al centavo lo comparado.\n⚠ SIN CONFIRMACIÓN LEÍDA: ${res.sinConf.join(', ')} — eso NO se ha comparado.`
+         : '✓ Todo cuadra al centavo contra la planilla: todos los brokers comparados.';
   if(errores.length) msg += '\n\nArchivos con problema:\n' + errores.map(e=>'• ' + e).join('\n');
   alert(msg);
 }
@@ -21532,15 +21627,18 @@ function renderConfBrokerRVI(){
   if(!el) return;
   if(!_confBroker.length){ el.innerHTML = ''; return; }
   let r; try{ r = compararConfirmacionesBroker(); }catch(e){ r = { dif:['error: ' + e.message], sinConf:[] }; }
-  const ok = !r.dif.length;
-  el.innerHTML = `<span onclick="verConfBrokerRVI()" style="cursor:pointer;color:#fff;background:${ok ? '#16a34a' : '#dc2626'};` +
+  const ok = !r.dif.length, faltan = (r.sinConf || []).length;
+  const fondo = !ok ? '#dc2626' : faltan ? '#d97706' : '#16a34a';
+  const txt = !ok ? '⚠ ' + r.dif.length + ' dif. broker' : faltan ? '⚠ Falta: ' + r.sinConf.join(', ') : 'Brokers ✓';
+  el.innerHTML = `<span onclick="verConfBrokerRVI()" style="cursor:pointer;color:#fff;background:${fondo};` +
     `border-radius:4px;padding:2px 6px;font-size:10px;font-weight:700;letter-spacing:.3px;white-space:nowrap;" ` +
-    `title="Clic para ver el detalle">${ok ? 'Brokers ✓' : '⚠ ' + r.dif.length + ' dif. broker'}</span>`;
+    `title="Clic para ver el detalle">${txt}</span>`;
 }
 function verConfBrokerRVI(){
   const r = compararConfirmacionesBroker();
   alert((r.dif.length ? `⚠ ${r.dif.length} diferencia(s) contra los brokers:\n\n` + r.dif.map(d=>'• ' + d).join('\n')
-                      : '✓ La planilla cuadra al centavo contra las confirmaciones cargadas.') +
+                      : r.sinConf.length ? '✓ Cuadra al centavo lo comparado (no todos los brokers).'
+                      : '✓ La planilla cuadra al centavo contra todos los brokers.') +
         (r.sinConf.length ? `\n\nSin confirmación cargada: ${r.sinConf.join(', ')}.` : ''));
 }
 
@@ -44480,7 +44578,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v429';
+const BUILD_ID = '2026-12-04 20:30 UTC · v430';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
