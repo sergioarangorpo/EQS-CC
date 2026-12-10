@@ -20698,6 +20698,10 @@ async function guardarCorLineasDeReporte(modulo, claveCli, loteDet, version, lot
   //   3. Con duda no se adivina: no resuelve, y el COR frena y lo dice.
   const _esPropio = m => { const pb = _palabras(m.client_book); return pb.length > 0 && pb.every(x => _palCli.has(x)); };
   const _maestroPorNombre = {}, _maestroPorFondo = {}, _maestroPorNumero = {};
+  // FVP = FPV (Sergio, 10-dic): el maestro tenía "FPV ACC COL" y las órdenes
+  // llegaban "FVP ACC COL"; el COR de la Fiduciaria no encontró el fondo. Para
+  // buscar en el maestro las dos formas son la misma llave.
+  const _llM = t => norm(t).replace(/FPV/g, 'FVP');
   let _hayPropias = false;
   const _delMaestro = (indice, llave) => {
     const c = indice[llave] || [];
@@ -20709,8 +20713,8 @@ async function guardarCorLineasDeReporte(modulo, claveCli, loteDet, version, lot
   };
   try{
     Object.values(_maestroDeceval||{}).forEach(m=>{
-      if(m.portafolio) (_maestroPorNombre[norm(m.portafolio)] = _maestroPorNombre[norm(m.portafolio)] || []).push(m);
-      if(m.id_fondo)   (_maestroPorFondo[norm(m.id_fondo)] = _maestroPorFondo[norm(m.id_fondo)] || []).push(m);
+      if(m.portafolio) (_maestroPorNombre[_llM(m.portafolio)] = _maestroPorNombre[_llM(m.portafolio)] || []).push(m);
+      if(m.id_fondo)   (_maestroPorFondo[_llM(m.id_fondo)] = _maestroPorFondo[_llM(m.id_fondo)] || []).push(m);
       // --- indice por numero, solo de los books de ESTE cliente ---
       const pb = _palabras(m.client_book);
       if(!pb.length || !pb.every(x => _palCli.has(x))) return;
@@ -20734,7 +20738,7 @@ async function guardarCorLineasDeReporte(modulo, claveCli, loteDet, version, lot
   const _portDelMaestro = nom => {
     // nota: `especialFid` sale tal cual del maestro, marca incluida. Quien la
     // interpreta es `efParaCOR`, en un solo sitio.
-    const m = _delMaestro(_maestroPorNombre, norm(nom)) || _delMaestro(_maestroPorFondo, norm(nom))
+    const m = _delMaestro(_maestroPorNombre, _llM(nom)) || _delMaestro(_maestroPorFondo, _llM(nom))
               || _porNumero(nom);
     if(!m || !String(m.deceval||'').trim()) return null;
     return { nombre: m.portafolio || nom, deceval: String(m.deceval),
@@ -45334,7 +45338,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v436';
+const BUILD_ID = '2026-12-04 20:30 UTC · v437';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
