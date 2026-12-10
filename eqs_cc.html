@@ -32160,8 +32160,21 @@ async function generarReporte(){
     await generarReporteSkandia(cliente, loteDetSk || loteDet);
     window._sufijoReporte = '';
     // Al COR va LO QUE VIO EL CLIENTE: `loteDetSk` cuando hubo reparto.
-    const nuevas = await registrarLoteRVLConCOR(cliente, loteOps, version, loteDet,
-      loteDetSk || loteDet);
+    // Y CON EL FONDO QUE VIO EL CLIENTE (Sergio, 10-dic). El reporte de
+    // Skandia saca el fondo de `fondoSk` (reparto) o del Notes/Account
+    // (`_skFondoDeFolio`), pero al COR le llegaban los folios sin ese dato y
+    // buscaba con lo que trajera `f.portafolio`: el 10-dic, una línea
+    // repartida al 92 llegó como "BTG" y el COR no se guardó. Es la misma
+    // falla del COR de Skandia que caía siempre en un mismo portafolio. Ahora
+    // cada folio sale marcado con el portafolio de su fondo, como Porvenir.
+    const _portsSkCor = getClienteDB(cliente).portafolios || [];
+    const _skCor = (loteDetSk || loteDet).map(f=>{
+      const fo = f.fondoSk || (_skFondoDeFolio(f) || {}).fondo;
+      if(!fo) return f;
+      const pt = _portsSkCor.find(p => String(p.idFondo||'').toUpperCase() === String(fo.id).toUpperCase());
+      return { ...f, portNombre: pt ? pt.nombre : `${fo.id} — ${fo.nombre}` };
+    });
+    const nuevas = await registrarLoteRVLConCOR(cliente, loteOps, version, loteDet, _skCor);
     avisoLoteGenerado(cliente, loteDet, version, nuevas, 'archivos Operaciones + BO');
     renderFidessaTradesPanel();
   } else if(formato === 'colfondos'){
@@ -45321,7 +45334,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v435';
+const BUILD_ID = '2026-12-04 20:30 UTC · v436';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
