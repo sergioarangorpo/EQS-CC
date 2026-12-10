@@ -8944,8 +8944,11 @@ function macrogrupoCCFFMM(notes){
   // macrogrupo ACCIONES COLOMBIA. Se descarta antes de mirar los macrogrupos
   // propios, porque el nombre los contiene (Sergio, 07-sep).
   if(/\bFPV\b|\bFVP\b/.test(t)) return fondoFiduciariaCCFFMM(t) ? 'FIDUCIARIA' : 'FIDUCIARIA';
-  if(/ACC(IONES)?\s+COLOMBIA/.test(t)) return 'ACC_COLOMBIA';
-  if(/ACC(IONES)?\s+GLOBALES/.test(t)) return 'ACC_GLOBALES';
+  // Con errores de digitación (Sergio, 10-dic): "ACCCIONES COLOMBIA" no
+  // calzaba, la orden cayó en FIDUCIARIA y se reportó al cliente equivocado.
+  // Se aceptan ACC, ACCIONES, ACCCIONES, ACIONES… seguidos de COLOMBIA o GLOBALES.
+  if(/\bAC+C*I?O?N?E?S?\s+COLOMBIA\b/.test(t)) return 'ACC_COLOMBIA';
+  if(/\bAC+C*I?O?N?E?S?\s+GLOBALES\b/.test(t)) return 'ACC_GLOBALES';
   if(/^CRGS$/.test(t)) return 'CRGS';
   // El resto SOLO es FIDUCIARIA si el Account corresponde a un fondo real.
   // Antes todo lo desconocido caía ahí por descarte, así que un "Would" —que
@@ -45381,7 +45384,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v438';
+const BUILD_ID = '2026-12-04 20:30 UTC · v439';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
