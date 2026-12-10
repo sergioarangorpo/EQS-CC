@@ -10791,6 +10791,7 @@ async function cargarMaestros(){
 // Las especies entran a las mismas tablas que ya usa la app, para que
 // funcionen en todos lados sin tocar nada más.
 function aplicarMaestroEspecies(){
+  _nemoPorIsinRVI = null;     // el nemo por ISIN de Research se rehace con lo nuevo
   _maestroEspecies.forEach(e=>{
     const nemo = String(e.especie||'').toUpperCase().trim();
     if(!nemo) return;
@@ -40390,7 +40391,39 @@ function _rshAgrupar(filas, clave){
 // ===================================================================
 let _rshMovOrden = { col:'flujo', dir:-1 };
 
+// NEMO DE RVI (Sergio, 10-dic): *"es más importante tener el nemo que el
+// nombre del ETF"*. Los ETF del exterior llegan de la Super solo con ISIN;
+// el nemo sale de la tabla ISIN de la app (ISIN_RVI y el maestro de
+// especies). El primero que aparezca para ese ISIN.
+// Los UCITS y fondos que no están en esa tabla salen del ticker que resolvió
+// Bloomberg para Estadísticas RVI (`rvi_estadisticas`, ISIN → ticker).
+var _nemoPorIsinRVI = null;
+var _tickerBbgPorIsin = null;
+// ISIN con dos nemos en la tabla: el vigente.
+const _NEMO_RVI_PREFERIDO = { 'US78464A8541': 'SPYM' };   // SPLG pasó a SPYM
+function nemoRVIDeIsin(isin){
+  if(!isin) return '';
+  const k = String(isin).trim().toUpperCase();
+  if(!_nemoPorIsinRVI){
+    _nemoPorIsinRVI = {};
+    try{ Object.entries(ISIN_RVI).forEach(([n, i])=>{ if(i && !_nemoPorIsinRVI[i]) _nemoPorIsinRVI[i] = n; }); }catch(e){}
+    Object.assign(_nemoPorIsinRVI, _NEMO_RVI_PREFERIDO);
+  }
+  if(_nemoPorIsinRVI[k]) return _nemoPorIsinRVI[k];
+  if(_tickerBbgPorIsin === null){
+    _tickerBbgPorIsin = {};
+    supaFetchTodo('rvi_estadisticas', 'select=ticker,isin&isin=not.is.null&order=ticker.asc').then(rows=>{
+      (rows||[]).forEach(r=>{ if(r.isin) _tickerBbgPorIsin[String(r.isin).toUpperCase()] = String(r.ticker).replace(/ Equity$/,''); });
+      if(Object.keys(_tickerBbgPorIsin).length && typeof rshPintar === 'function') rshPintar();
+    }).catch(()=>{});
+  }
+  return _tickerBbgPorIsin[k] || '';
+}
 function _rshMovimientos(){
+  const _isinDe = {};
+  (_rshDatos.filas||[]).concat(_rshDatos.prev||[]).forEach(f=>{
+    const k = f.afp+'|'+f._et; if(f.isin && !_isinDe[k]) _isinDe[k] = f.isin;
+  });
   const hoyE = _rshAgrupar(_rshDatos.filas, f=>f.afp+'|'+f._et);
   const antE = _rshAgrupar(_rshDatos.prev,  f=>f.afp+'|'+f._et);
   const movs = [];
@@ -40404,7 +40437,8 @@ function _rshMovimientos(){
     const pH = H.acciones > 0 ? H.valor / H.acciones : null;
     const pA = A.acciones > 0 ? A.valor / A.acciones : null;
     const precio = (pH != null && pA != null) ? (pH + pA) / 2 : (pH != null ? pH : (pA != null ? pA : 0));
-    movs.push({ afp, nemo, dv, da, precio, flujo: da * precio });
+    const tk = _rshModulo === 'RVI' ? (nemoRVIDeIsin(_isinDe[k]) || '') : '';
+    movs.push({ afp, nemo, tk, dv, da, precio, flujo: da * precio });
   });
   return movs;
 }
@@ -40412,7 +40446,7 @@ function _rshMovimientos(){
 function _rshMovOrdenados(){
   const { col, dir } = _rshMovOrden;
   const movs = _rshMovimientos();
-  const texto = col === 'afp' || col === 'nemo';
+  const texto = col === 'afp' || col === 'nemo' || col === 'tk';
   movs.sort((x,y)=>{
     let c;
     if(texto) c = String(x[col]).localeCompare(String(y[col]));
@@ -40429,7 +40463,7 @@ function _rshMovOrdenados(){
 // si no, arranca de mayor a menor (o de la A a la Z en las de texto).
 function rshMovOrdenar(col){
   if(_rshMovOrden.col === col) _rshMovOrden.dir *= -1;
-  else _rshMovOrden = { col, dir: (col === 'afp' || col === 'nemo') ? 1 : -1 };
+  else _rshMovOrden = { col, dir: (col === 'afp' || col === 'nemo' || col === 'tk') ? 1 : -1 };
   rshPintar();
 }
 
@@ -40443,15 +40477,17 @@ function textoBloombergMovimientos(){
   const sg = (v, t) => (v > 0 ? '+' : '') + t;
   const wA = Math.max(3, ...movs.map(m=>String(m.afp).length)) + 2;
   const wE = Math.max(7, ...movs.map(m=>String(m.nemo).length)) + 2;
+  const rvi = _rshModulo === 'RVI';
+  const wT = rvi ? Math.max(4, ...movs.map(m=>String(m.tk||'').length)) + 2 : 0;
   const L = [
     `MOVIMIENTOS AFP · ${_rshModulo} · ${_rshFecha(_rshDatos.contra)} a ${_rshFecha(_rshDatos.corte)}`,
     'Flujo = var. acciones x precio promedio. COP miles de millones.',
     '',
-    _bbgPad('AFP', wA) + _bbgPad('ESPECIE', wE) + _bbgPad('FLUJO', 10, true) +
+    _bbgPad('AFP', wA) + (rvi ? _bbgPad('NEMO', wT) : '') + _bbgPad('ESPECIE', wE) + _bbgPad('FLUJO', 10, true) +
       _bbgPad('VAR ACCIONES', 16, true),
   ];
   movs.forEach(m=>{
-    L.push(_bbgPad(m.afp, wA) + _bbgPad(m.nemo, wE) +
+    L.push(_bbgPad(m.afp, wA) + (rvi ? _bbgPad(m.tk || '-', wT) : '') + _bbgPad(m.nemo, wE) +
            _bbgPad(sg(m.flujo, _rshMM(m.flujo/1e9)), 10, true) +
            _bbgPad(sg(m.da, fmtInt(m.da)), 16, true));
   });
@@ -40475,20 +40511,27 @@ function cuadroMovimientos(){
   const sg = (v, t) => (v > 0 ? '+' : '') + t;
   const titulo = `Movimientos AFP · ${_rshModulo} · ${_rshFecha(_rshDatos.contra)} a ${_rshFecha(_rshDatos.corte)}`
                + (todos.length > movs.length ? ` · primeras ${movs.length} de ${todos.length}` : '');
-  const cab = ['AFP', 'Especie', 'Flujo estimado (COP mm)', 'Var. acciones'];
-  const filas = movs.map(m => [m.afp, m.nemo, sg(m.flujo, _rshMM(m.flujo/1e9)), sg(m.da, fmtInt(m.da))]);
+  const rvi = _rshModulo === 'RVI';
+  const cab = rvi ? ['AFP', 'Nemo', 'Especie', 'Flujo estimado (COP mm)', 'Var. acciones']
+                  : ['AFP', 'Especie', 'Flujo estimado (COP mm)', 'Var. acciones'];
+  const filas = movs.map(m => (rvi ? [m.afp, m.tk || '—', m.nemo] : [m.afp, m.nemo])
+                                .concat([sg(m.flujo, _rshMM(m.flujo/1e9)), sg(m.da, fmtInt(m.da))]));
+  const nc = cab.length;
 
   const tsv = [titulo, cab.join('\t')].concat(filas.map(f => f.join('\t'))).join('\n');
 
   const e = _esc, B = 'border:1px solid #999;padding:3px 8px;font-family:Arial;font-size:10pt;';
   let html = `<table style="border-collapse:collapse;">`
-    + `<tr><td colspan="4" style="${B}font-weight:bold;background:#1f2a44;color:#fff;">${e(titulo)}</td></tr>`
-    + `<tr>${cab.map((c,k)=>`<td style="${B}font-weight:bold;background:#e6e9f0;${k>1?'text-align:right;':''}">${e(c)}</td>`).join('')}</tr>`;
+    + `<tr><td colspan="${nc}" style="${B}font-weight:bold;background:#1f2a44;color:#fff;">${e(titulo)}</td></tr>`
+    + `<tr>${cab.map((c,k)=>`<td style="${B}font-weight:bold;background:#e6e9f0;${k>=nc-2?'text-align:right;':''}">${e(c)}</td>`).join('')}</tr>`;
   movs.forEach((m, k)=>{
     const col = m.da > 0 ? '#0a7a35' : '#b3261e';
-    html += `<tr><td style="${B}">${e(filas[k][0])}</td><td style="${B}font-weight:bold;">${e(filas[k][1])}</td>`
-          + `<td style="${B}text-align:right;color:${col};">${e(filas[k][2])}</td>`
-          + `<td style="${B}text-align:right;color:${col};">${e(filas[k][3])}</td></tr>`;
+    const r = filas[k];
+    html += `<tr><td style="${B}">${e(r[0])}</td>`
+          + (rvi ? `<td style="${B}font-weight:bold;">${e(r[1])}</td><td style="${B}">${e(r[2])}</td>`
+                 : `<td style="${B}font-weight:bold;">${e(r[1])}</td>`)
+          + `<td style="${B}text-align:right;color:${col};">${e(r[nc-2])}</td>`
+          + `<td style="${B}text-align:right;color:${col};">${e(r[nc-1])}</td></tr>`;
   });
   html += `</table>`;
   return { html, tsv, n: movs.length, total: todos.length };
@@ -40554,17 +40597,17 @@ function _rshResumen(){
                     onclick="copiarMovBloomberg(this)">💬 Copiar para Bloomberg</button></div>`;
     h += `<div class="panel" style="padding:0;overflow:auto;max-height:560px;"><table style="width:100%;border-collapse:collapse;font-size:12.5px;">
       <thead><tr style="text-align:left;">
-        ${th('afp','AFP')}${th('nemo','Especie')}
+        ${th('afp','AFP')}${_rshModulo === 'RVI' ? th('tk','Nemo') : ''}${th('nemo','Especie')}
         ${th('flujo','Flujo estimado (mm)',true)}${th('da','Δ acciones',true)}</tr></thead><tbody>`;
     movs.forEach(m=>{
       const col = m.da>0 ? 'var(--buy,#22c55e)' : 'var(--sell,#ef4444)';
       h += `<tr style="border-top:1px solid var(--line,#222);">
         <td style="padding:6px 10px;">${m.afp}</td>
-        <td style="font-weight:600;">${m.nemo}</td>
+        ${_rshModulo === 'RVI' ? `<td style="font-weight:700;">${m.tk || '<span style="opacity:.4;">—</span>'}</td><td>${m.nemo}</td>` : `<td style="font-weight:600;">${m.nemo}</td>`}
         <td class="num" style="color:${col};font-weight:600;">${m.flujo>0?'+':''}${_rshMM(m.flujo/1e9)}</td>
         <td class="num" style="color:${col};">${m.da>0?'+':''}${fmtInt(m.da)}</td></tr>`;
     });
-    if(!movs.length) h += `<tr><td colspan="4" style="padding:10px;opacity:.6;">Ningún movimiento entre los dos cortes.</td></tr>`;
+    if(!movs.length) h += `<tr><td colspan="${_rshModulo === 'RVI' ? 5 : 4}" style="padding:10px;opacity:.6;">Ningún movimiento entre los dos cortes.</td></tr>`;
     h += `</tbody></table></div>
       <div class="field-note" style="margin-top:6px;font-size:11px;opacity:.75;">
         <b>Flujo estimado</b> = Δ acciones × precio promedio de los dos cortes (valor ÷ acciones del
@@ -45338,7 +45381,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v437';
+const BUILD_ID = '2026-12-04 20:30 UTC · v438';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
