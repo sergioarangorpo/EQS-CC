@@ -39991,7 +39991,9 @@ const _rshEst = {
   RVL: { datos:null, cargando:false, msg:'' },
   cliente:'', buscar:'', marcadas:{ RVI:new Set(), RVL:new Set() }, soloMarcadas:false,
 };
-const EST_DIAS_RVL = 20;
+// 6 meses para los dos (Sergio, 10-dic): lo máximo que da Bloomberg en datos
+// intradía. RVL usa lo que haya guardado hasta ~125 ruedas.
+const EST_DIAS_RVL = 125;
 
 function rshEstSet(campo, v){ _rshEst[campo] = v; rshPintar(); }
 function rshEstMarcar(tk, on){
@@ -40021,7 +40023,7 @@ async function rshEstCargar(){
       E.datos.actualizado = acts.length ? acts[acts.length-1] : '';
       if(!filas.length) E.msg = 'Todavía no hay estadísticas guardadas. Aprieta "Actualizar desde Bloomberg" (corre en tu PC).';
     } else {
-      const d0 = new Date(Date.now() - 45*864e5).toISOString().slice(0,10);
+      const d0 = new Date(Date.now() - 190*864e5).toISOString().slice(0,10);
       const filas = await supaFetchTodo('cierres_mercado',
         `select=fecha,nemo,cantidad,monto,trades,vwap,ultimo,subasta_qty,qty_primera_media,qty_continua,qty_ultima_media&fecha=gte.${d0}&order=fecha.asc,nemo.asc`);
       const fechas = [...new Set(filas.map(r=>r.fecha))].sort().slice(-EST_DIAS_RVL);
@@ -40156,8 +40158,8 @@ function _rshTablaEstadisticas(){
             : `<button class="btn small purple" onclick="rshEstCargar()">↻ Recargar</button>`}
     </div>
     <div class="field-note" style="margin-top:7px;">
-      ${rvi ? 'Promedio de 20 ruedas, hora de cada bolsa. MOC y spread: últimas 5 ruedas. Los datos quedan guardados; Actualizar los vuelve a traer de Bloomberg.'
-            : `Promedio de las últimas ${EST_DIAS_RVL} ruedas guardadas (cierres del día). Las franjas existen desde el 10-dic: salen de los días que las tienen.`}
+      ${rvi ? 'Promedio de los últimos 6 meses (lo máximo que entrega Bloomberg en datos intradía), en la hora de cada bolsa. Los datos quedan guardados; Actualizar solo trae los días nuevos.'
+            : `Promedio de los últimos 6 meses de cierres guardados (hasta ${EST_DIAS_RVL} ruedas). Las franjas existen desde el 10-dic: salen de los días que las tienen.`}
       Copiar y PDF toman las especies marcadas; si no marcas ninguna, lo que se ve.</div>
     ${E.pedido ? `<div class="field-note" style="margin-top:6px;color:var(--buy,#22c55e);">${esc(E.pedido)}</div>` : ''}
   </div>`;
@@ -40166,7 +40168,8 @@ function _rshTablaEstadisticas(){
   if(!E.datos) return h;
   const filas = _rshEstVisibles();
   const cols = _rshEstColumnas();
-  const pie = rvi ? (E.datos.actualizado ? `actualizado ${new Date(E.datos.actualizado).toLocaleString('es-CO')}` : '')
+  const _rd = [...new Set(E.datos.filas.map(f=>f.dias).filter(x=>x))];
+  const pie = rvi ? ((_rd.length ? `hasta ${Math.max(..._rd)} ruedas · ` : '') + (E.datos.actualizado ? `actualizado ${new Date(E.datos.actualizado).toLocaleString('es-CO')}` : ''))
                   : `${E.datos.fechas.length} ruedas · ${E.datos.fechas[0]||''} a ${E.datos.fechas[E.datos.fechas.length-1]||''}`;
   h += `<div class="section-label" style="margin:4px 0 8px;">${filas.length} especie(s)${_rshEst.cliente ? ' · ' + esc(_rshEst.cliente) : ''} · ${esc(pie)}</div>`;
   if(_rshEst.cliente && !rvi && !(_rshDatos.filas||[]).length)
@@ -40193,7 +40196,7 @@ function _rshEstTexto(filas){
   const pb  = v => (v == null || isNaN(v)) ? '-' : `${Number(v).toFixed(1)}pb`;
   const acc = v => { const t = _estAcc(v); return t === '—' ? '-' : t.replace(/\s/g,'').replace(/,/g,'.'); };
   const mon = v => (v == null || isNaN(v)) ? '-' : Math.round(v).toLocaleString('en-US');
-  const L = [sinT(`Estadisticas ${rvi ? 'RVI' : 'RVL'} - prom ${rvi ? 20 : EST_DIAS_RVL} ruedas - ${new Date().toLocaleDateString('es-CO')}`)];
+  const L = [sinT(`Estadisticas ${rvi ? 'RVI' : 'RVL'} - prom 6 meses - ${new Date().toLocaleDateString('es-CO')}`)];
   filas.forEach(f=>{
     L.push('');
     L.push(sinT(rvi ? `${f.especie}  Vol US$${mon(f.volMonto)}MM (${acc(f.volAcc)} acc)  Spread ${pb(f.spread)}`
@@ -40238,8 +40241,8 @@ async function rshEstPDF(btn){
     doc.text(`Credicorp Capital · Equity Sales · ${new Date().toLocaleDateString('es-CO')}`, W-36, 34, { align:'right' });
     doc.setTextColor(60,60,60); doc.setFontSize(9);
     const E = _rshEst[_rshModulo];
-    const sub = rvi ? 'Promedio de 20 ruedas, en la hora de cada bolsa. MOC y spread: últimas 5 ruedas.'
-                    : `Promedio de las últimas ${EST_DIAS_RVL} ruedas en la Bolsa de Valores de Colombia (${E.datos.fechas[0]||''} a ${E.datos.fechas[E.datos.fechas.length-1]||''}).`;
+    const sub = rvi ? 'Promedio de los últimos 6 meses, en la hora de cada bolsa.'
+                    : `Promedio de los últimos 6 meses en la Bolsa de Valores de Colombia (${E.datos.fechas.length} ruedas, ${E.datos.fechas[0]||''} a ${E.datos.fechas[E.datos.fechas.length-1]||''}).`;
     doc.text(sub + (_rshEst.cliente ? `  ·  Portafolio: ${_rshEst.cliente}` : ''), 36, 76);
     const cols = _rshEstColumnas();
     doc.autoTable({
@@ -45307,7 +45310,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v433';
+const BUILD_ID = '2026-12-04 20:30 UTC · v434';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
