@@ -27467,6 +27467,15 @@ function _guiaDeCliente(cliente){
   // PROTECCIÓN no tiene `formatoReporte` —su generación va por la pantalla
   // de aprobación propia— pero sí se reporta. Se trata como los demás.
   const esProteccion = /PROTECCION/i.test(cliente);
+  // SEGUROS BOLIVAR tampoco tiene `formatoReporte`: desde el 25-nov sale por
+  // su generador propio (el "Cuadro de operaciones"), y la guía seguía
+  // diciendo "sin formato de reporte configurado" (Sergio, 11-dic).
+  const esBolivar = (typeof normalizarGrupo === 'function' ? normalizarGrupo(cliente) : cliente) === 'SEGUROS BOLIVAR';
+  if(esBolivar){
+    return { familia:'archivo', titulo:'no hay nada que repartir',
+             motivo:'El fondo de cada línea sale del Account: COMERCIALES va a Seguros Comerciales; lo demás, a Rentas Vitalicias.',
+             instruccion:'Marca las líneas que vas a reportar y aprieta 📄 Generar reporte.' };
+  }
   if(!cfg.formatoReporte && !esProteccion){
     // ACÁ ESTABA MAL HASTA EL 09-NOV. Todo lo que no tuviera `formatoReporte`
     // salía como "no se genera desde el app", y Sergio lo cachó enseguida:
@@ -27477,7 +27486,8 @@ function _guiaDeCliente(cliente){
     //
     // Los dos casos se distinguen por `reporte` en GRUPO_COMISIONES_DB:
     //   reporte: true  -> es un CLIENTE y de verdad le falta configurar el
-    //                     formato. Hoy son dos: SEGUROS BOLIVAR y SURAMERICANA.
+    //                     formato. Hoy es SURAMERICANA (SEGUROS BOLIVAR ya
+    //                     tiene su generador desde el 25-nov, arriba).
     //   reporte: false -> es una CONTRAPARTE (MLI, CITI, GOLDMAN, HSBC...).
     //                     No se reporta por RVL: se cierra por el cruce de FX.
     const gc = (typeof GRUPO_COMISIONES_DB !== 'undefined')
@@ -45389,7 +45399,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v440';
+const BUILD_ID = '2026-12-11 18:30 UTC · v441';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
