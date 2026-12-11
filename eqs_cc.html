@@ -30874,6 +30874,10 @@ function validarCoincidenciaCantidades(cliente){
 //   VALOR BRUTO = MONTO × PRECIO   VALOR NETO = MONTO × (PRECIO ± COM ± IVA)
 // ===================================================================
 const BOLIVAR_ENTIDAD = 'CORREVAL S.A. COMISIONISTA DE BOLSA';
+// El nombre del FONDO en el cuadro, como lo pide el trader de Bolívar
+// (Sergio, 11-dic). Es SOLO lo que se imprime: el COR y el registro siguen
+// buscando el portafolio por su nombre en el maestro (deceval 293).
+const BOLIVAR_FONDO_REPORTE = { 'COMPAÑÍA DE SEGUROS BOLIVAR': 'COMPAÑIAS DE SEGUROS BOLIVAR - RENTAS VITALICIAS' };
 // El fondo sale del Account de la orden. Solo "COMERCIALES" va al otro.
 function _bolivarFondo(cfg, notes){
   const ports = (cfg && cfg.portafolios) || [];
@@ -30897,7 +30901,8 @@ function _bolivarFilas(cliente, folios, fechaReg, fechaCum){
     let fIni = `${d}/${m}/${y}`;
     const hm = String(f.hora || '').match(/^(\d{2}):(\d{2}):(\d{2})$/);
     if(hm){ const h = Number(hm[1]); fIni += ` ${String(h % 12 === 0 ? 12 : h % 12).padStart(2,'0')}:${hm[2]}:${hm[3]}${h < 12 ? 'AM' : 'PM'}`; }
-    return { entidad:BOLIVAR_ENTIDAD, fondo:fondo.nombre, fondoObj:fondo, emisor:f.especie, fIni, fPago:fechaCum,
+    return { entidad:BOLIVAR_ENTIDAD, fondo:fondo.nombre, fondoReporte: BOLIVAR_FONDO_REPORTE[fondo.nombre] || fondo.nombre,
+             fondoObj:fondo, emisor:f.especie, fIni, fPago:fechaCum,
              operacion:f.lado, flujo: esBloque ? 'FLUJO' : 'PANTALLA', monto:f.cantidad, precio:f.precio, pct,
              comAcc, ivaAcc, pxNeto, bruto:f.cantidad * f.precio, neto:f.cantidad * pxNeto, folio:f.folio,
              parentOrderId:String(f.parentOrderId || f.ordenAsignada || '') };
@@ -30923,7 +30928,7 @@ async function generarExcelSegurosBolivar(filas, nombreArchivo){
   });
   filas.forEach((f,k)=>{
     const [y,m,d] = String(f.fPago || '').split('-').map(Number);
-    const vals = [f.entidad, f.fondo, f.emisor, f.fIni, (y ? new Date(Date.UTC(y, m-1, d)) : ''), f.operacion, f.flujo,
+    const vals = [f.entidad, f.fondoReporte || f.fondo, f.emisor, f.fIni, (y ? new Date(Date.UTC(y, m-1, d)) : ''), f.operacion, f.flujo,
                   f.monto, f.precio, f.pct, f.comAcc, f.ivaAcc, f.pxNeto, f.bruto, f.neto, Number(f.folio) || f.folio];
     const FMT = { 5:'dd/mm/yyyy', 8:'#,##0', 9:MON, 10:'0.0%', 11:MON, 12:MON, 13:MON, 14:MON, 15:MON };
     vals.forEach((v,i)=>{
@@ -45384,7 +45389,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-04 20:30 UTC · v439';
+const BUILD_ID = '2026-12-04 20:30 UTC · v440';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
