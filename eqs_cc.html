@@ -22492,10 +22492,17 @@ async function descargarFX(clientes){
   // con la mesa y el reparto de la utilidad, para que quede la trazabilidad
   // del pyg de las dos mesas (Sergio, 08-sep).
   const filas = [];
+  // CADA OPERACIÓN UNA SOLA VEZ (Sergio, 14-dic). ANDES y ANDES_MANUAL son dos
+  // fichas pero la misma clave de cliente: con las dos marcadas cada una traía
+  // TODAS las operaciones de Andes y el Excel salía duplicado (11-dic: 14
+  // operaciones, 28 filas). Se cuenta por id de la operación.
+  const _vistas = new Set();
   (clientes||[]).forEach(cli=>{
     (typeof operaciones !== 'undefined' ? operaciones : []).forEach(o=>{
       if(o.fecha && String(o.fecha).slice(0,10) !== _hoyISO()) return;
       if(_dashClave(o.cliente || o.grupo || '') !== _dashClave(cli)) return;
+      const _id = o.id != null ? String(o.id) : null;
+      if(_id){ if(_vistas.has(_id)) return; _vistas.add(_id); }
       const monto = Number(o.amount || o.monto) || 0;
       if(!monto) return;
       let r = {};
@@ -40228,7 +40235,7 @@ function _rshTablaEstadisticas(){
     const k = esc(f.clave).replace(/'/g, '&#39;');
     h += `<tr><td><input type="checkbox" ${marc.has(f.clave)?'checked':''} onchange="rshEstMarcar(this.dataset.k, this.checked)" data-k="${esc(f.clave)}"></td>` +
          cols.map((c,i)=>`<td${c[2]?' class="num"':''}>${i===0?'<b>'+esc(c[1](f))+'</b>':esc(c[1](f))}</td>`).join('') +
-         (rvi ? `<td class="field-note">${esc(f.nombre)}</td>` : '') + `</tr>`;
+         (rvi ? `<td class="field-note">${esc(f.nombre)}${!f.dias ? ' <span style="color:var(--warn,#f59e0b);">· fondo, no cotiza en bolsa</span>' : ''}</td>` : '') + `</tr>`;
   });
   h += `</tbody></table></div>`;
   if(!filas.length) h += `<div class="panel"><span class="field-note">Ninguna especie con ese filtro.</span></div>`;
@@ -45399,7 +45406,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-11 18:30 UTC · v441';
+const BUILD_ID = '2026-12-14 17:45 UTC · v442';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
