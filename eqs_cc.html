@@ -2791,6 +2791,13 @@
       </div>
       <div id="lcAviso" style="margin-bottom:8px;"></div>
       <div id="listasCorreoTabla" style="max-height:440px;overflow:auto;"></div>
+
+      <div class="field-note" style="margin:18px 0 8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <b style="font-size:12px;">Correos internos</b>
+        <span>— Back Office y Tesorería. A quién va cada archivo de Reportes, como <b>Para</b> o <b>CC</b>.</span>
+        <button class="btn small" onclick="abrirCorreoInterno()">+ Correo interno</button>
+      </div>
+      <div id="listasInternasTabla"></div>
     </div>
 
     <!-- ===== UNIVERSO DEL INFORME DE RVI =====
@@ -3301,6 +3308,13 @@
   </div>
 
   <!-- ===== ARQUEO DIARIO (30-nov) ===== -->
+  <style>
+    /* El marco de los archivos al BO: igual en FX, RVL y RVI/RFI (14-dic). */
+    .marcoCorreoBO{ border:1px solid var(--border,#232938); border-radius:6px; padding:6px;
+                    display:flex; flex-direction:column; gap:6px; background:var(--bg-1,#12141a); }
+    .marcoCorreoBO .filaFxBO{ display:flex; gap:6px; align-items:center; }
+    .marcoCorreoBO .lcCuantos{ font-size:10px; opacity:.7; min-width:34px; text-align:right; white-space:nowrap; }
+  </style>
   <div id="mod-Reportes" class="mod-section">
     <div class="section-label" style="margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
       <span>Reportes generados hoy</span>
@@ -3336,20 +3350,33 @@
              (Sergio, 30-sep).
              "Enviar al BO" pasó a "Enviar comisiones FX": ahora salen DOS
              archivos hacia el Back Office y el nombre tiene que decir cuál. -->
-        <div class="filaFxBO" style="display:flex;gap:6px;align-items:stretch;">
-          <button class="btn purple" id="btnFxMultiple" onclick="descargarFXSeleccionados()" disabled
-                  title="Soporte de comisiones de los clientes marcados: tasa al cliente, tasa de la mesa y reparto de la utilidad"
-                  style="flex:1 1 60%;min-width:0;">📥 Enviar comisiones FX</button>
+        <!-- MARCO "AL BACK OFFICE" (Sergio, 14-dic). De FX salen DOS archivos y
+             cada uno va a una lista distinta: Comisiones FX (BO + Mesa de
+             Divisas) y Planilla FX (BO + Moneda Legal). Una fila por archivo,
+             con su 📥 y su 📧, para que no se confundan. Los destinatarios
+             salen de Maestros → Listas de correo. -->
+        <div class="marcoCorreoBO">
+          <div class="filaFxBO">
+            <button class="btn purple" id="btnFxMultiple" onclick="descargarFXSeleccionados()" disabled
+                    title="Soporte de comisiones de los clientes marcados: tasa al cliente, tasa de la mesa y reparto de la utilidad"
+                    style="flex:1 1 auto;min-width:0;">📥 Comisiones FX</button>
+            <button class="btn purple soloDueno" id="btnCorreoComFX" onclick="correoComisionesFX(this)"
+                    data-lista="COMISIONES_FX" title="Abre el borrador en Outlook con las comisiones de FX adjuntas"
+                    style="flex:0 0 auto;padding-left:11px;padding-right:11px;">📧</button>
+            <span class="lcCuantos soloDueno" data-lista="COMISIONES_FX"></span>
+          </div>
           <!-- La planilla NO depende de los clientes marcados arriba: entran
                TODAS las operaciones de FX del día menos Andes. Por eso nunca
-               va deshabilitada. Se llama "Planilla FX" y no "Planilla BO"
-               porque ese nombre ya lo tiene el botón de RVI, justo al lado. -->
-          <button class="btn purple" onclick="descargarPlanillaFX()"
-                  title="Planilla de control del Back Office: todas las operaciones de FX de hoy, una línea cada una"
-                  style="flex:1 1 40%;min-width:0;">📋 Planilla FX</button>
-          <button class="btn purple soloDueno" onclick="correoPlanillaFX(this)"
-                  title="Abre el borrador en Outlook con la planilla de FX adjunta"
-                  style="flex:0 0 auto;padding-left:11px;padding-right:11px;">📧</button>
+               va deshabilitada. -->
+          <div class="filaFxBO">
+            <button class="btn purple" onclick="descargarPlanillaFX()"
+                    title="Planilla de control del Back Office: todas las operaciones de FX de hoy, una línea cada una"
+                    style="flex:1 1 auto;min-width:0;">📋 Planilla FX</button>
+            <button class="btn purple soloDueno" onclick="correoPlanillaFX(this)" data-lista="PLANILLA_FX"
+                    title="Abre el borrador en Outlook con la planilla de FX adjunta"
+                    style="flex:0 0 auto;padding-left:11px;padding-right:11px;">📧</button>
+            <span class="lcCuantos soloDueno" data-lista="PLANILLA_FX"></span>
+          </div>
         </div>
       </div>
 
@@ -3367,8 +3394,12 @@
         </div>
         <div id="fichasRVL" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;min-height:24px;"></div>
         <div class="field-note" id="selRVL" style="font-size:11px;margin-bottom:8px;min-height:15px;flex:1;">—</div>
-        <button class="btn purple" id="btnCorMultiple" onclick="descargarCORSeleccionados()" disabled
-                style="width:100%;">📥 Archivo del COR</button>
+        <div class="marcoCorreoBO">
+          <div class="filaFxBO">
+            <button class="btn purple" id="btnCorMultiple" onclick="descargarCORSeleccionados()" disabled
+                    style="flex:1 1 auto;min-width:0;">📥 Archivo del COR</button>
+          </div>
+        </div>
       </div>
 
       <div id="cardRVIRep" style="flex:1;min-width:300px;padding:12px 14px;background:var(--bg-2,#161b26);
@@ -3400,16 +3431,19 @@
         <div class="field-note" id="selRVI" style="font-size:11px;margin-bottom:8px;min-height:15px;flex:1;">—</div>
         <!-- Misma fila única que en RVL y FX, para que los tres cuadros midan
              lo mismo y el botón quede a la misma altura en los tres. -->
-        <div class="filaFxBO" style="display:flex;gap:6px;align-items:stretch;">
-          <button class="btn purple" id="btnBoMultiple" onclick="descargarBOSeleccionados()" disabled
-                  title="Planilla del Back Office con los clientes marcados, más lo verificado de RFI"
-                  style="flex:1 1 auto;min-width:0;">📥 Planilla BO</button>
-          <!-- El correo NO mira lo marcado: manda TODOS los clientes de RVI de
-               hoy más RFI. Marcar de menos y darle enviar le dejaría al BO una
-               planilla incompleta sin que nada lo delate (Sergio, 01-oct). -->
-          <button class="btn purple soloDueno" onclick="correoPlanillaBO(this)"
-                  title="Abre el borrador en Outlook con la planilla de RVI/RFI de todo el día adjunta"
-                  style="flex:0 0 auto;padding-left:11px;padding-right:11px;">📧</button>
+        <div class="marcoCorreoBO">
+          <div class="filaFxBO">
+            <button class="btn purple" id="btnBoMultiple" onclick="descargarBOSeleccionados()" disabled
+                    title="Planilla del Back Office con los clientes marcados, más lo verificado de RFI"
+                    style="flex:1 1 auto;min-width:0;">📥 Planilla RVI/RFI</button>
+            <!-- El correo NO mira lo marcado: manda TODOS los clientes de RVI de
+                 hoy más RFI. Marcar de menos y darle enviar le dejaría al BO una
+                 planilla incompleta sin que nada lo delate (Sergio, 01-oct). -->
+            <button class="btn purple soloDueno" onclick="correoPlanillaBO(this)" data-lista="PLANILLA_RVI"
+                    title="Abre el borrador en Outlook con la planilla de RVI/RFI de todo el día adjunta"
+                    style="flex:0 0 auto;padding-left:11px;padding-right:11px;">📧</button>
+            <span class="lcCuantos soloDueno" data-lista="PLANILLA_RVI"></span>
+          </div>
         </div>
       </div>
 
@@ -6326,8 +6360,11 @@ async function generarExcelCruceMLI(clienteKey, registrados, trader){
       // undefined y sigue de largo. Por eso no lo agarro nada.
       // La etiqueta se calcula con `_fxDiasHabiles`, la MISMA que usa la
       // columna T+ de la planilla de FX: un solo camino para el mismo dato.
+      // Se cuenta desde la fecha de las ACCIONES (hoy), no desde la del FX:
+      // cerrado Next Day salía "T+1" cuando el cumplimiento es T+2 contra la
+      // acción (Sergio, 14-dic). Con festivo US sale T+3 solo.
       ws.getCell(x.col + '9').value =
-        _fxDiasHabiles(_soloFecha(x.lado.tradeDate), _soloFecha(x.lado.settleDate)) || 'T+2';
+        _fxDiasHabiles(_soloFecha(hoyDate), _soloFecha(x.lado.settleDate)) || 'T+2';
       ws.getCell(x.col + '9').alignment = { horizontal:'right' };
     }
 
@@ -6391,7 +6428,10 @@ async function generarExcelCruceMLI(clienteKey, registrados, trader){
         celdaComision = redondear(comision / 1.19, 2);
         celdaTax = redondear(comision - celdaComision, 2);
       }
-      ws.getCell(r,1).value = _soloFecha(lado.tradeDate);
+      // TD de las ACCIONES = el día en que se operaron (hoy). Con FX Next Day
+      // `lado.tradeDate` es la fecha del FX (mañana) y salía como TD del
+      // equity (MLI, 14-dic). La fecha del FX no se toca: es la del registro.
+      ws.getCell(r,1).value = _soloFecha(hoyDate);
       ws.getCell(r,2).value = _soloFecha(lado.settleDate);
       ws.getCell(r,3).value = lado.ladoAccion === 'Compra' ? 'BUY' : 'SELL';
       ws.getCell(r,4).value = d.security;
@@ -6541,7 +6581,10 @@ async function generarExcelCruce(clienteKey, registrados, trader){
              ['center','center','left','left','left','right','right','right','right','right']);
   const eqIni = r;
   registrados.forEach(lado=>{
-    const tdTxt = fmtFechaCorta(lado.tradeDate.toISOString().slice(0,10));
+    // TD de las ACCIONES = hoy, aunque el FX sea Next Day (14-dic). El bloque
+    // de FX de abajo sigue con la fecha del FX.
+    const _h = new Date(hoyDate.getFullYear(), hoyDate.getMonth(), hoyDate.getDate());
+    const tdTxt = fmtFechaCorta(`${_h.getFullYear()}-${String(_h.getMonth()+1).padStart(2,'0')}-${String(_h.getDate()).padStart(2,'0')}`);
     const sdTxt = fmtFechaCorta(lado.settleDate.toISOString().slice(0,10));
     lado.detalle.forEach(d=>{
       // Valores redondeados a 2 decimales reales (misma regla que el FX).
@@ -13363,7 +13406,7 @@ function _loteFXCuadrosFX(){
     const f = _loteFXFechas(b);
     c[b.ladoAccion === 'Compra' ? 'BUY' : 'SELL'] = {
       tasa, mt, usd: redondear(mt / tasa, 2),
-      sd: _fxDiasHabiles(f.tradeDateObj, f.settleDateObj) || 'T+2' };
+      sd: _fxDiasHabiles(_hoyFXSD(), f.settleDateObj) || 'T+2' };
   });
   return Object.values(g).sort((a,b)=> a.cliente.localeCompare(b.cliente) || a.trader.localeCompare(b.trader));
 }
@@ -13387,7 +13430,7 @@ function _cruceCuadrosFX(){
     const f = _loteFXFechas(b, tipo);
     c[b.ladoAccion === 'Compra' ? 'BUY' : 'SELL'] = {
       tasa, mt, usd: redondear(mt / tasa, 2),
-      sd: _fxDiasHabiles(f.tradeDateObj, f.settleDateObj) || 'T+2' };
+      sd: _fxDiasHabiles(_hoyFXSD(), f.settleDateObj) || 'T+2' };
     alguno = true;
   });
   return alguno ? [c] : [];
@@ -14475,7 +14518,7 @@ function _wmcoCuadrosFX(){
     const d1 = _fxFecha(op.tradeDate), d2 = _fxFecha(op.settleDate);
     c[b.ladoAccion === 'Compra' ? 'BUY' : 'SELL'] = {
       tasa, mt, usd: redondear(mt / tasa, 2),
-      sd: ((d1 instanceof Date && d2 instanceof Date) ? _fxDiasHabiles(d1, d2) : '') || 'T+2' };
+      sd: ((d1 instanceof Date && d2 instanceof Date) ? _fxDiasHabiles(_hoyFXSD(), d2) : '') || 'T+2' };
     alguno = true;
   });
   return alguno ? [c] : [];
@@ -20312,9 +20355,14 @@ const PC_DUENO = 'SAR';
 // Sergio: no tiene sentido practico que se lo abra otra persona. Esto los
 // esconde, pero el freno de verdad esta en el runner, que no le cree al app
 // sobre quien es quien.
+// Desde el 14-dic los ven SAR y MIG: Migue tiene su runner con
+// USUARIO_DUENO=MIG y el borrador se abre en SU Outlook. Juan Antonio no:
+// sigue descargando y enviando a mano (Sergio).
+const PC_CORREO = ['SAR', 'MIG'];
 function aplicarPermisosPC(){
-  const mio = (typeof USUARIO !== 'undefined' ? USUARIO : 'SAR') === PC_DUENO;
+  const mio = PC_CORREO.includes(typeof USUARIO !== 'undefined' ? USUARIO : 'SAR');
   document.querySelectorAll('.soloDueno').forEach(b=>{ b.style.display = mio ? '' : 'none'; });
+  if(typeof pintarCuantosCorreo === 'function') pintarCuantosCorreo();
 }
 
 // Un .xlsx a base64 para que viaje en el pedido. De a pedazos y no de un solo
@@ -22249,6 +22297,12 @@ function nitContraparteFX(cliente){
 // cambie la regla, el NIT sigue estando.
 const _FX_FUERA_DE_PLANILLA = /ANDES/i;
 
+// El FX SD que ve el cliente (cuadro para Bloomberg y confirmación) se cuenta
+// desde la fecha de las ACCIONES, que es hoy, aunque el FX se cierre Next Day
+// (Sergio, 14-dic). La columna T+ de la Planilla FX y Andes siguen contando
+// desde la fecha del FX.
+function _hoyFXSD(){ const d = new Date(); d.setHours(0,0,0,0); return d; }
+
 // Días hábiles entre dos fechas, para la columna T+.
 function _fxDiasHabiles(desde, hasta){
   if(!(desde instanceof Date) || !(hasta instanceof Date)) return '';
@@ -22481,7 +22535,7 @@ async function correoPlanillaFX(btn){
   }catch(e){ alert('No se pudo armar la planilla: ' + e.message); }
 }
 
-async function descargarFX(clientes){
+async function descargarFX(clientes, opc){
   if(typeof ExcelJS === 'undefined'){ alert('No se pudo cargar ExcelJS.'); return; }
   const C = REPORTE_COLOR;
   const hoyDate = new Date();
@@ -22677,8 +22731,14 @@ async function descargarFX(clientes){
 
   const slug = `${hoyDate.getFullYear()}${String(hoyDate.getMonth()+1).padStart(2,'0')}${String(hoyDate.getDate()).padStart(2,'0')}`;
   const buf = await wb.xlsx.writeBuffer();
+  // Para el 📧: el MISMO libro, sin descargarlo. El registro lo hace el correo
+  // cuando el PC confirma que abrió el borrador (14-dic).
+  if(opc && opc.soloLibro) return { buf, nombre:`COMISIONES_FX_${slug}.xlsx`, filas };
   await entregarArchivoInterno(`COMISIONES_FX_${slug}.xlsx`, buf);
+  await _registrarComisionesFX(filas);
+}
 
+async function _registrarComisionesFX(filas){
   try{
     const resumen = [...new Set(filas.map(f=>f.cliente))]
       .map(c=>({ fecha:_hoyISO(), modulo:'FX', cliente:c,
@@ -22694,6 +22754,48 @@ function descargarFXSeleccionados(){
   const sel = [..._selCOR.FX];
   if(!sel.length){ alert('Marca al menos un cliente de FX.'); return; }
   descargarFX(sel);
+}
+
+// 📧 de Comisiones FX: el mismo libro de "📥 Comisiones FX" con los clientes
+// marcados, al Outlook de quien lo pide. Lista COMISIONES_FX (14-dic).
+async function correoComisionesFX(btn){
+  const sel = [..._selCOR.FX];
+  if(!sel.length){ alert('Marca al menos un cliente de FX.'); return; }
+  if(!_lcDestinos('COMISIONES_FX').total){
+    alert('La lista COMISIONES_FX está vacía.\n\nAgrega los correos en Maestros → Listas de correo.'); return;
+  }
+  try{
+    const r = await descargarFX(sel, { soloLibro:true });
+    if(!r) return;
+    const ok = await pedirAlPC('CORREO_PLANILLA', btn, null, 90, {
+      tipo: 'comisiones_fx',
+      nombre_archivo: r.nombre,
+      archivo_b64: await _aBase64(r.buf),
+      lineas: r.filas.length,
+    });
+    if(ok) await _registrarComisionesFX(r.filas);
+  }catch(e){ alert('No se pudo armar las comisiones: ' + e.message); }
+}
+
+// A quién va cada lista interna, para mostrarlo al lado del 📧 y apagarlo
+// si está vacía. Sale de lo que Maestros ya cargó de `lista_correo`.
+function _lcDestinos(lista){
+  const f = (typeof _listaCorreo !== 'undefined' ? _listaCorreo : []) || [];
+  const act = f.filter(x => x.informe === lista && x.activo);
+  const para = act.filter(x => (x.envio || 'PARA') === 'PARA').map(x => x.email);
+  const cc = act.filter(x => x.envio === 'CC' || x.envio === 'CCO').map(x => x.email);
+  return { para, cc, total: para.length + cc.length };
+}
+
+function pintarCuantosCorreo(){
+  document.querySelectorAll('.lcCuantos[data-lista]').forEach(el=>{
+    const d = _lcDestinos(el.dataset.lista);
+    el.textContent = d.total ? `→ ${d.total}` : '→ 0';
+    el.title = d.total
+      ? `Para: ${d.para.join(', ') || '—'}` + (d.cc.length ? `\nCC: ${d.cc.join(', ')}` : '')
+      : 'Lista vacía: agrégala en Maestros → Listas de correo';
+    el.style.color = d.total ? '' : 'var(--amber,#f59e0b)';
+  });
 }
 
 function descargarBOSeleccionados(){
@@ -24086,6 +24188,16 @@ function puedeEditarGrupos(){ return USUARIO === 'SAR'; }
 // mandar un correo a gente de afuera (Sergio, 15-oct).
 // =====================================================================
 const LC_LISTAS = ['RVL', 'RVI', 'FLUJOS'];
+// Las listas INTERNAS (14-dic): los archivos al Back Office y Tesorería.
+// Cada correo va como Para o CC. Van en su propio cuadro, debajo, para que no
+// se mezclen con los 58 clientes de los informes.
+const LC_INTERNAS = [
+  ['COMISIONES_FX', 'Comisiones FX'],
+  ['PLANILLA_FX',   'Planilla FX'],
+  ['PLANILLA_RVI',  'Planilla RVI/RFI'],
+  ['TESORERIA_RVI', 'Tesorería RVI'],
+];
+const _LC_INT_KEYS = LC_INTERNAS.map(x=>x[0]);
 let _listaCorreo = [];        // las filas crudas de Supabase
 
 function puedeEditarListas(){ return USUARIO === 'SAR' || USUARIO === 'MIG'; }
@@ -24093,13 +24205,15 @@ function puedeEditarListas(){ return USUARIO === 'SAR' || USUARIO === 'MIG'; }
 async function cargarListasCorreo(avisar){
   try{
     _listaCorreo = await supaFetch('lista_correo',
-      'select=id,nombre,email,informe,activo&limit=2000') || [];
+      'select=id,nombre,email,informe,activo,envio&limit=2000') || [];
   }catch(e){
     console.warn('lista_correo:', e.message);
     _listaCorreo = [];
     if(avisar) alert('No se pudo leer la lista de correo: ' + e.message);
   }
   renderListasCorreo();
+  if(typeof renderListasInternas === 'function') renderListasInternas();
+  if(typeof pintarCuantosCorreo === 'function') pintarCuantosCorreo();
 }
 
 // De filas por lista a una fila por persona.
@@ -24134,7 +24248,7 @@ function renderListasCorreo(){
 
   if(q) gente = gente.filter(p=>
     p.email.toLowerCase().includes(q) || p.nombre.toLowerCase().includes(q));
-  if(filtro === 'NINGUNA') gente = gente.filter(p=>!LC_LISTAS.some(l=>p.listas[l]));
+  if(filtro === 'NINGUNA') gente = gente.filter(p=>!LC_LISTAS.some(l=>p.listas[l]) && !_LC_INT_KEYS.some(l=>p.filas[l]));
   else if(filtro) gente = gente.filter(p=>p.listas[filtro]);
   if(!verInact) gente = gente.filter(p=>LC_LISTAS.some(l=>p.listas[l]));
   gente.sort((a,b)=>(a.nombre||a.email).localeCompare(b.nombre||b.email));
@@ -24206,7 +24320,7 @@ async function editarCorreoPersona(email){
   const persona = _lcPersonas().find(p=>p.email.toLowerCase() === String(email).toLowerCase());
   if(!persona){ alert('No encontré a ' + email + ' en la tabla.'); return; }
 
-  const filas = LC_LISTAS.map(l=>persona.filas[l]).filter(Boolean);
+  const filas = LC_LISTAS.concat(_LC_INT_KEYS).map(l=>persona.filas[l]).filter(Boolean);
   if(!filas.length){ alert('Esa persona no tiene filas que editar.'); return; }
 
   const nombre = String(prompt('Nombre:', persona.nombre || '') || '').trim();
@@ -24356,6 +24470,85 @@ async function abrirCorreoNuevo(){
     document.getElementById('lcBuscar').value = email;
     renderListasCorreo();
   }catch(e){ alert('No se pudo guardar: ' + e.message); }
+}
+
+// ---------------------------------------------------------------------
+// LISTAS INTERNAS — al Back Office y a Tesorería (14-dic)
+// Una fila por persona, una columna por archivo, y en cada celda Para / CC /
+// — (no le llega). Quitar a alguien lo DESACTIVA, igual que arriba.
+function renderListasInternas(){
+  const cont = document.getElementById('listasInternasTabla');
+  if(!cont) return;
+  const editable = puedeEditarListas();
+  const gente = _lcPersonas().filter(p=>_LC_INT_KEYS.some(l=>p.filas[l] && p.filas[l].activo))
+    .sort((a,b)=>(a.nombre||a.email).localeCompare(b.nombre||b.email));
+  const cuenta = l => (_listaCorreo||[]).filter(x=>x.informe === l && x.activo).length;
+  const head = `<div style="display:flex;gap:16px;flex-wrap:wrap;font-size:12px;margin-bottom:8px;">
+    ${LC_INTERNAS.map(([k,t])=>`<span><b style="font-size:15px;${cuenta(k)?'':'color:var(--amber,#f59e0b);'}">${cuenta(k)}</b> en ${t}</span>`).join('')}</div>`;
+  if(!gente.length){ cont.innerHTML = head + '<div class="field-note">Nadie todavía.</div>'; return; }
+  const celda = (p, k) => {
+    const f = p.filas[k], v = (f && f.activo) ? (f.envio || 'PARA') : '';
+    const e = p.email.replace(/'/g,"\\'");
+    return `<td class="num"><select ${editable?'':'disabled'} style="font-size:11px;"
+      onchange="cambiarEnvioInterno('${e}','${k}',this.value,this)">
+      <option value="" ${v===''?'selected':''}>—</option>
+      <option value="PARA" ${v==='PARA'?'selected':''}>Para</option>
+      <option value="CC" ${v==='CC'?'selected':''}>CC</option></select></td>`;
+  };
+  cont.innerHTML = head + `<table style="width:100%;font-size:12px;border-collapse:collapse;">
+    <thead><tr style="background:var(--bg-2,#0f1116);text-align:left;">
+      <th style="padding:6px 8px;">NOMBRE</th><th style="padding:6px 8px;">CORREO</th>
+      ${LC_INTERNAS.map(([k,t])=>`<th style="padding:6px 8px;text-align:right;">${t}</th>`).join('')}
+    </tr></thead><tbody>${gente.map(p=>`<tr>
+      <td style="padding:4px 8px;">${p.nombre || '<span style="opacity:.5;">—</span>'}</td>
+      <td style="padding:4px 8px;" class="mono-id">${p.email}</td>
+      ${LC_INTERNAS.map(([k])=>celda(p,k)).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+async function cambiarEnvioInterno(email, lista, valor, el){
+  if(!puedeEditarListas()){ renderListasInternas(); return; }
+  const persona = _lcPersonas().find(p=>p.email.toLowerCase() === String(email).toLowerCase());
+  const fila = persona && persona.filas[lista];
+  const titulo = (LC_INTERNAS.find(x=>x[0]===lista)||[])[1] || lista;
+  if(!valor && fila && fila.activo && !confirm(`${(persona && persona.nombre) || email}\n\nVa a DEJAR de recibir ${titulo}. ¿Sigo?`)){
+    renderListasInternas(); return;
+  }
+  try{
+    if(fila){
+      const campos = valor ? { activo:true, envio:valor } : { activo:false };
+      await _lcPatch(fila.id, campos);
+      Object.assign(fila, campos);
+      const ref = (_listaCorreo||[]).find(x=>x.id === fila.id); if(ref) Object.assign(ref, campos);
+    }else if(valor){
+      const g = await _lcInsert({ nombre:(persona && persona.nombre) || '', email, informe:lista, envio:valor, activo:true });
+      _listaCorreo.push(g);
+    }
+  }catch(e){ alert('No se pudo guardar: ' + e.message); }
+  renderListasInternas(); pintarCuantosCorreo();
+}
+
+async function abrirCorreoInterno(){
+  if(!puedeEditarListas()){ alert('Solo Sergio y Miguel pueden editar las listas.'); return; }
+  const email = String(prompt('Correo:') || '').trim();
+  if(!email) return;
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){ alert('Eso no tiene forma de correo: ' + email); return; }
+  const ya = _lcPersonas().find(p=>p.email.toLowerCase() === email.toLowerCase());
+  const nombre = ya ? ya.nombre : String(prompt('Nombre:', '') || '').trim();
+  const menu = LC_INTERNAS.map(([k,t],i)=>`${i+1}. ${t}`).join('\n');
+  const n = Number(String(prompt('¿A cuál?\n' + menu, '1') || '').trim());
+  if(!(n >= 1 && n <= LC_INTERNAS.length)){ alert('Opción no válida.'); return; }
+  const lista = LC_INTERNAS[n-1][0];
+  const env = String(prompt('¿Para o CC?', 'Para') || '').trim().toUpperCase();
+  if(env !== 'PARA' && env !== 'CC'){ alert('Escribe Para o CC.'); return; }
+  if(ya && ya.filas[lista] && ya.filas[lista].activo){ alert(`${email} ya está en ${LC_INTERNAS[n-1][1]}.`); return; }
+  await cambiarEnvioInterno(email, lista, env, null);
+  if(!(ya && ya.nombre) && nombre){
+    const f = _lcPersonas().find(p=>p.email.toLowerCase() === email.toLowerCase());
+    if(f && f.filas[lista] && !f.filas[lista].nombre){
+      try{ await _lcPatch(f.filas[lista].id, { nombre }); f.filas[lista].nombre = nombre; }catch(e){}
+      renderListasInternas();
+    }
+  }
 }
 
 // =====================================================================
@@ -45406,7 +45599,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-14 17:45 UTC · v442';
+const BUILD_ID = '2026-12-14 21:00 UTC · v443';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
