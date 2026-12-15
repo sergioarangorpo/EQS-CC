@@ -3172,6 +3172,11 @@
         <input type="text" inputmode="decimal" id="infColcap" placeholder="2,372.50" oninput="renderInformeDiario()" onblur="formatInputAsNumber(this,2);renderInformeDiario()" style="width:130px;"></div>
       <div class="tb-field"><label>Variación COLCAP %</label>
         <input type="text" inputmode="decimal" id="infColcapVar" placeholder="0.94" oninput="renderInformeDiario()" style="width:140px;"></div>
+      <!-- Los tres de arriba, desde Bloomberg (Sergio, 15-dic): USDCOP Curncy y
+           COLCAP Index, último y variación del día. Siguen siendo editables. -->
+      <div class="tb-field"><label>&nbsp;</label>
+        <button class="btn small purple" onclick="traerMercadoRVL(this)"
+                title="Trae USDCOP Curncy y COLCAP Index (último y variación del día) desde el Bloomberg de tu PC">↻ Traer de Bloomberg</button></div>
       <div class="tb-field" style="flex:2;">
         <label>&nbsp;</label>
         <span class="field-note" id="mercadoStatusInf">Carga el archivo de trades del cierre para armar el informe.</span>
@@ -19852,6 +19857,37 @@ async function copiarInformeImagen(){
 // Lee un porcentaje escrito a mano. Aguanta "0.84", "+0.84%", " 0,84 " y
 // "-1,2%": si se escribía con el signo % daba 0,00% y con coma decimal lo
 // tomaba como miles y mostraba 84% (Sergio, 14-ago).
+// ↻ Traer de Bloomberg (Informe diario RVL, 15-dic). Lo corre el runner con
+// bbg_mercado_rvl.py y devuelve un JSON en el mensaje del pedido. Solo LLENA
+// los campos: quedan editables y nada se guarda en Supabase.
+function _mercadoRVLDeMensaje(msg){
+  const t = String(msg || '');
+  const i = t.indexOf('{'), j = t.lastIndexOf('}');
+  if(i < 0 || j < i) return null;
+  try{ return JSON.parse(t.slice(i, j + 1)); }catch(e){ return null; }
+}
+
+async function traerMercadoRVL(btn){
+  const r = await pedirAlPC('MERCADO_RVL', btn, null, 60);
+  if(!r) return;
+  const d = _mercadoRVLDeMensaje(r);
+  if(!d){ alert('Bloomberg no devolvió datos:\n' + r); return; }
+  const poner = (id, v, dec) => {
+    const el = document.getElementById(id);
+    if(!el || v == null || isNaN(Number(v))) return false;
+    el.value = String(Number(v)); formatInputAsNumber(el, dec); return true;
+  };
+  const faltan = [];
+  if(poner('usdcopInforme', d.usdcop, 2)) sincronizarUsdcop(document.getElementById('usdcopInforme'));
+  else faltan.push('USDCOP');
+  if(!poner('infColcap', d.colcap, 2)) faltan.push('COLCAP');
+  const v = document.getElementById('infColcapVar');
+  if(v && d.colcap_var != null && !isNaN(Number(d.colcap_var))) v.value = Number(d.colcap_var).toFixed(2);
+  else faltan.push('variación COLCAP');
+  renderInformeDiario();
+  if(faltan.length) alert('Bloomberg no trajo: ' + faltan.join(', ') + '. Escríbelos a mano.');
+}
+
 function leerPct(valor){
   let v = String(valor||'').trim().replace(/%/g,'').replace(/\s/g,'');
   if(!v) return 0;
@@ -31157,7 +31193,9 @@ async function generarExcelSegurosBolivar(filas, nombreArchivo){
     const [y,m,d] = String(f.fPago || '').split('-').map(Number);
     const vals = [f.entidad, f.fondoReporte || f.fondo, f.emisor, f.fIni, (y ? new Date(Date.UTC(y, m-1, d)) : ''), f.operacion, f.flujo,
                   f.monto, f.precio, f.pct, f.comAcc, f.ivaAcc, f.pxNeto, f.bruto, f.neto, Number(f.folio) || f.folio];
-    const FMT = { 5:'dd/mm/yyyy', 8:'#,##0', 9:MON, 10:'0.0%', 11:MON, 12:MON, 13:MON, 14:MON, 15:MON };
+    // COMISION % a 3 decimales (Sergio, 15-dic): con '0.0%' la pantalla de
+    // 0,08% se leía 0,1%. El valor siempre estuvo bien; era solo la lectura.
+    const FMT = { 5:'dd/mm/yyyy', 8:'#,##0', 9:MON, 10:'0.000%', 11:MON, 12:MON, 13:MON, 14:MON, 15:MON };
     vals.forEach((v,i)=>{
       const c = ws.getCell(3 + k, i+1); c.value = v;
       c.font = { name:'Arial', size:10 }; c.alignment = { horizontal:'center' };
@@ -45616,7 +45654,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-15 17:30 UTC · v444';
+const BUILD_ID = '2026-12-15 21:30 UTC · v445';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
