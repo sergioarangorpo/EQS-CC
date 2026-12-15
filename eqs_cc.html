@@ -21516,7 +21516,24 @@ function filasBODeCliente(cliente){
       return;
     }
 
+    // VARIAS PATAS DEL MISMO BROKER = UNA FILA (Sergio, 15-dic).
+    // -----------------------------------------------------------------
+    // Colfondos EWJ: 134.700 por EMSX + 1.300 vinculadas a mano, las dos con
+    // CCSI. CCSI confirmó UNA línea: 136.000 a 85,6292, comisión 408 (el
+    // mínimo una sola vez). La planilla sacaba dos filas —404,10 + 20,00 y el
+    // bruto redondeado dos veces— y no cuadraba con el broker. *"La planilla
+    // tiene que salir tal cual nos envía el broker."* Se juntan por broker:
+    // cantidad sumada, precio ponderado a 4 decimales, comisión sobre el
+    // total. Brokers distintos siguen en filas distintas.
+    const _porBrk = new Map();
     patas.forEach(p=>{
+      const brk = String(p.broker||'').toUpperCase() || 'CCSI';
+      const g = _porBrk.get(brk) || { broker:brk, qty:0, pxq:0 };
+      g.qty += Number(p.qty)||0;
+      g.pxq += (Number(p.qty)||0) * (Number(p.px)||0);
+      _porBrk.set(brk, g);
+    });
+    [..._porBrk.values()].map(g => ({ broker:g.broker, qty:g.qty, px: g.qty ? g.pxq / g.qty : 0 })).forEach(p=>{
       const _cent = _boAlCentavo(h.tradeDate), _d = _cent ? 2 : 4;
       const q = Number(p.qty)||0, px = _cent ? redondear(Number(p.px)||0, 4) : (Number(p.px)||0);
       const gross = redondear(q * px, _d);
@@ -45599,7 +45616,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-14 21:00 UTC · v443';
+const BUILD_ID = '2026-12-15 17:30 UTC · v444';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
