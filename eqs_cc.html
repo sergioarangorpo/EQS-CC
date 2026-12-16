@@ -42644,12 +42644,20 @@ async function rshCargarMatriz(){
     // puede, porque 31 especies son 465 pares: ruidoso pero legible.
     // En RVI es al reves y a proposito: alli son 566 especies = 159.895
     // pares, y mostrar todo no seria ruido, seria mentira.
-    let permitidos = null, universoFallo = false, avisoUniverso = '';
+    let permitidos = null, universoFallo = false, avisoUniverso = '', _secRVL = null;
     if(_rshModulo === 'RVL'){
       try{
         const uni = await supaFetchTodo('calendario_universo',
                       'modulo=eq.RVL&activo=is.true') || [];
         const enM = uni.filter(u => u.en_matriz === true);
+        // SECTOR EN RVL (Sergio, 16-dic): `calendario_universo.sector`, solo
+        // para las del COLCAP y los dos ETF. Con eso "mismo sector" funciona
+        // como en RVI y salen pares como PFDAVIGRP vs PFCIBEST, no solo los
+        // de la misma empresa. Sin la columna, el filtro no aplica (como antes).
+        uni.forEach(u=>{
+          const t = _rshTickerPelado(u.nemo), sc = String(u.sector || '').trim();
+          if(t && sc){ (_secRVL = _secRVL || {})[t] = sc; }
+        });
         if(enM.length){
           permitidos = new Set(enM.map(u=>_rshTickerPelado(u.nemo)).filter(Boolean));
         }else if(uni.length){
@@ -42683,6 +42691,7 @@ async function rshCargarMatriz(){
     // las del COLCAP, todas acciones colombianas. Sin mapa, el filtro de
     // sector simplemente no aplica y el cuadro lo dice.
     let sectorDe = null, sinSector = 0, metaDe = null;
+    if(_rshModulo === 'RVL' && _secRVL) sectorDe = _secRVL;
     if(_rshModulo === 'RVI'){
       try{
         let uni = (typeof _rviUniverso !== 'undefined' && _rviUniverso.length)
@@ -43531,7 +43540,108 @@ function _rshMatrizHtml(){
     h += `</tr>`;
   });
   h += `</tbody></table></div></div>`;
+  h += _rshBase100Html(D);
   return h;
+}
+
+// =====================================================================
+// BASE 100 POR SECTOR (Sergio, 16-dic)
+// =====================================================================
+// *"Un selector de sectores y si escojo Bancos me muestra base 100 en la
+//  data que tengamos (lo que yo escoja como rango de tiempo)."*
+// Usa las MISMAS series ya recortadas al Desde/Hasta de la matriz: cero
+// consultas nuevas. Cada especie arranca en 100 en su primer día del rango.
+// Línea punteada blanca = promedio del sector; gris = ICOLCAP de referencia.
+const _rshB100 = { sector: null };
+const RSH_B100_COLORES = ['#60a5fa','#f59e0b','#22c55e','#ef4444','#a855f7','#14b8a6','#f472b6','#eab308','#94a3b8'];
+function rshB100Sector(v){ _rshB100.sector = v || null; rshPintar(); }
+
+function _rshBase100Series(D, sector){
+  const tk = i => _rshTickerPelado(D.series[i].ticker);
+  const sec = D.sectorDe || {};
+  const del = D.isins.filter(i => sec[tk(i)] === sector);
+  const base = i => {
+    const s = D.series[i]; if(!s.fechas.length) return null;
+    const b = s.cierres[0]; if(!(b > 0)) return null;
+    return { tk: tk(i), fechas: s.fechas, val: s.cierres.map(c => c / b * 100) };
+  };
+  const lineas = del.map(base).filter(Boolean);
+  // Promedio del sector: en cada fecha, el promedio de las que tienen dato.
+  const fechas = [...new Set([].concat(...lineas.map(l=>l.fechas)))].sort();
+  const prom = fechas.map(f=>{
+    const v = lineas.map(l=>{ const k = l.fechas.indexOf(f); return k >= 0 ? l.val[k] : null; })
+                    .filter(x => x != null);
+    return v.length ? v.reduce((a,b)=>a+b,0) / v.length : null;
+  });
+  let ref = null;
+  if(sector !== 'ETF'){
+    const iRef = D.isins.find(i => tk(i) === 'ICOLCAP');
+    if(iRef) ref = base(iRef);
+  }
+  return { lineas, fechas, prom, ref };
+}
+
+function _rshBase100Html(D){
+  const esc = (typeof _esc === 'function') ? _esc : (x=>String(x==null?'':x));
+  const sec = D.sectorDe || null;
+  if(!sec) return '';
+  const sectores = [...new Set(Object.values(sec))].sort((a,b)=>a.localeCompare(b));
+  if(!sectores.length) return '';
+  if(!_rshB100.sector || !sectores.includes(_rshB100.sector)) _rshB100.sector = sectores[0];
+  const S = _rshBase100Series(D, _rshB100.sector);
+  let h = `<div class="panel" style="margin-top:14px;">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+      <b style="font-size:13px;">Base 100 por sector</b>
+      <select onchange="rshB100Sector(this.value)" style="font-size:12px;">
+        ${sectores.map(x=>`<option ${x===_rshB100.sector?'selected':''}>${esc(x)}</option>`).join('')}
+      </select>
+      <span class="field-note">${esc(D.desde)} a ${esc(D.hasta)} · el rango de la matriz de arriba
+        · cada especie arranca en 100</span>
+    </div>`;
+  if(!S.lineas.length) return h + `<div class="field-note">Ninguna especie de ${esc(_rshB100.sector)} tiene precio en el rango.</div></div>`;
+  // --- SVG ---
+  const W = 900, H = 300, L = 44, R = 70, T = 10, B = 24;
+  const todas = S.fechas, n = todas.length;
+  const xi = f => L + (n <= 1 ? 0 : todas.indexOf(f) / (n - 1) * (W - L - R));
+  const vals = [].concat(...S.lineas.map(l=>l.val), S.ref ? S.ref.val : []).filter(v=>isFinite(v));
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if(hi - lo < 1){ hi += .5; lo -= .5; }
+  const pad = (hi - lo) * .06; lo -= pad; hi += pad;
+  const yv = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const path = (fs, vs) => fs.map((f,k)=> (k?'L':'M') + xi(f).toFixed(1) + ',' + yv(vs[k]).toFixed(1)).join('');
+  let o = '';
+  [lo + (hi-lo)*.25, lo + (hi-lo)*.5, lo + (hi-lo)*.75].forEach(v=>{
+    o += `<line x1="${L}" x2="${W-R}" y1="${yv(v)}" y2="${yv(v)}" stroke="rgba(148,163,184,.15)"/>
+          <text x="${L-6}" y="${yv(v)+4}" font-size="10" fill="#94a3b8" text-anchor="end">${v.toFixed(0)}</text>`;
+  });
+  if(lo < 100 && hi > 100)
+    o += `<line x1="${L}" x2="${W-R}" y1="${yv(100)}" y2="${yv(100)}" stroke="rgba(148,163,184,.45)" stroke-dasharray="2,3"/>`;
+  [todas[0], todas[Math.floor((n-1)/2)], todas[n-1]].forEach((f,k)=>{
+    o += `<text x="${xi(f)}" y="${H-6}" font-size="10" fill="#94a3b8" text-anchor="${k===0?'start':k===2?'end':'middle'}">${esc(f)}</text>`;
+  });
+  if(S.ref) o += `<path d="${path(S.ref.fechas, S.ref.val)}" fill="none" stroke="#64748b" stroke-width="1.3" stroke-dasharray="5,4"/>`;
+  S.lineas.forEach((l,k)=>{
+    o += `<path d="${path(l.fechas, l.val)}" fill="none" stroke="${RSH_B100_COLORES[k % RSH_B100_COLORES.length]}" stroke-width="1.6"/>`;
+  });
+  if(S.lineas.length > 1){
+    const fp = S.fechas.filter((f,k)=>S.prom[k] != null), vp = S.prom.filter(v=>v != null);
+    o += `<path d="${path(fp, vp)}" fill="none" stroke="#e5e7eb" stroke-width="1.4" stroke-dasharray="1,3"/>`;
+  }
+  // --- Leyenda con el último valor ---
+  const ult = l => l.val[l.val.length - 1];
+  const fila = (color, nom, v, dash) => `<span style="display:inline-flex;gap:5px;align-items:center;margin-right:14px;font-size:12px;">
+      <span style="display:inline-block;width:16px;border-top:2px ${dash||'solid'} ${color};"></span>
+      <b>${esc(nom)}</b> <span style="color:${v>=100?'var(--buy,#22c55e)':'var(--sell,#ef4444)'};">${v.toFixed(1)}
+      (${v>=100?'+':''}${(v-100).toFixed(1)}%)</span></span>`;
+  let ley = S.lineas.slice().sort((a,b)=>ult(b)-ult(a))
+    .map(l => fila(RSH_B100_COLORES[S.lineas.indexOf(l) % RSH_B100_COLORES.length], l.tk, ult(l))).join('');
+  if(S.lineas.length > 1){
+    const vp = S.prom.filter(v=>v != null);
+    if(vp.length) ley += fila('#e5e7eb', 'Promedio ' + _rshB100.sector, vp[vp.length-1], 'dotted');
+  }
+  if(S.ref) ley += fila('#64748b', 'ICOLCAP (ref.)', ult(S.ref), 'dashed');
+  return h + `<svg viewBox="0 0 ${W} ${H}" style="display:block;width:100%;height:auto;">${o}</svg>
+    <div style="margin-top:6px;">${ley}</div></div>`;
 }
 
 function _rshTablaSpread(){
@@ -45654,7 +45764,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-15 21:30 UTC · v445';
+const BUILD_ID = '2026-12-16 14:00 UTC · v446';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
