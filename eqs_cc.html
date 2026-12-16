@@ -43552,11 +43552,31 @@ function _rshMatrizHtml(){
 // Usa las MISMAS series ya recortadas al Desde/Hasta de la matriz: cero
 // consultas nuevas. Cada especie arranca en 100 en su primer día del rango.
 // Línea punteada blanca = promedio del sector; gris = ICOLCAP de referencia.
-const _rshB100 = { sector: null };
+// `apagadas` = por sector, las especies que se quitaron con los chips
+// (Sergio, 16-dic: "quiero ver en bancos pfcibest, pfaval y pfdavigrp").
+// Se recuerdan por sector mientras no se recargue la página.
+const _rshB100 = { sector: null, apagadas: {} };
+function _rshB100Off(sector){ return _rshB100.apagadas[sector] || (_rshB100.apagadas[sector] = new Set()); }
+function rshB100Toggle(tk){
+  const off = _rshB100Off(_rshB100.sector);
+  if(off.has(tk)) off.delete(tk); else off.add(tk);
+  rshPintar();
+}
+function rshB100Todas(si){
+  const D = _rshMtz.datos; if(!D) return;
+  const off = _rshB100Off(_rshB100.sector);
+  off.clear();
+  if(!si){
+    const S = _rshBase100Series(D, _rshB100.sector, true);
+    S.lineas.forEach(l=>off.add(l.tk));
+    if(S.ref) off.add('ICOLCAP (ref.)');
+  }
+  rshPintar();
+}
 const RSH_B100_COLORES = ['#60a5fa','#f59e0b','#22c55e','#ef4444','#a855f7','#14b8a6','#f472b6','#eab308','#94a3b8'];
 function rshB100Sector(v){ _rshB100.sector = v || null; rshPintar(); }
 
-function _rshBase100Series(D, sector){
+function _rshBase100Series(D, sector, todas){
   const tk = i => _rshTickerPelado(D.series[i].ticker);
   const sec = D.sectorDe || {};
   const del = D.isins.filter(i => sec[tk(i)] === sector);
@@ -43565,8 +43585,10 @@ function _rshBase100Series(D, sector){
     const b = s.cierres[0]; if(!(b > 0)) return null;
     return { tk: tk(i), fechas: s.fechas, val: s.cierres.map(c => c / b * 100) };
   };
-  const lineas = del.map(base).filter(Boolean);
+  const off = todas ? new Set() : _rshB100Off(sector);
+  const lineas = del.map(base).filter(Boolean).filter(l => !off.has(l.tk));
   // Promedio del sector: en cada fecha, el promedio de las que tienen dato.
+  // Solo de las MARCADAS: compara exactamente lo que se ve.
   const fechas = [...new Set([].concat(...lineas.map(l=>l.fechas)))].sort();
   const prom = fechas.map(f=>{
     const v = lineas.map(l=>{ const k = l.fechas.indexOf(f); return k >= 0 ? l.val[k] : null; })
@@ -43576,7 +43598,7 @@ function _rshBase100Series(D, sector){
   let ref = null;
   if(sector !== 'ETF'){
     const iRef = D.isins.find(i => tk(i) === 'ICOLCAP');
-    if(iRef) ref = base(iRef);
+    if(iRef && !off.has('ICOLCAP (ref.)')) ref = base(iRef);
   }
   return { lineas, fechas, prom, ref };
 }
@@ -43589,6 +43611,24 @@ function _rshBase100Html(D){
   if(!sectores.length) return '';
   if(!_rshB100.sector || !sectores.includes(_rshB100.sector)) _rshB100.sector = sectores[0];
   const S = _rshBase100Series(D, _rshB100.sector);
+  const TODAS = _rshBase100Series(D, _rshB100.sector, true);
+  const off = _rshB100Off(_rshB100.sector);
+  const colorDe = {};
+  TODAS.lineas.forEach((l,k)=>{ colorDe[l.tk] = RSH_B100_COLORES[k % RSH_B100_COLORES.length]; });
+  const chip = (tk, color) => {
+    const on = !off.has(tk);
+    return `<span onclick="rshB100Toggle('${esc(tk)}')" style="cursor:pointer;user-select:none;display:inline-flex;
+        gap:5px;align-items:center;padding:3px 9px;border-radius:12px;font-size:11.5px;
+        border:1px solid ${on ? color : 'var(--line,#333)'};${on ? '' : 'opacity:.45;'}">
+        <span style="width:9px;height:9px;border-radius:50%;background:${on ? color : 'transparent'};
+          border:1px solid ${color};"></span>${esc(tk)}</span>`;
+  };
+  const chips = `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+      ${TODAS.lineas.map(l => chip(l.tk, colorDe[l.tk])).join('')}
+      ${TODAS.ref ? chip('ICOLCAP (ref.)', '#64748b') : ''}
+      <span style="flex:1;"></span>
+      <button class="btn small" onclick="rshB100Todas(true)">todas</button>
+      <button class="btn small" onclick="rshB100Todas(false)">ninguna</button></div>`;
   let h = `<div class="panel" style="margin-top:14px;">
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
       <b style="font-size:13px;">Base 100 por sector</b>
@@ -43597,13 +43637,15 @@ function _rshBase100Html(D){
       </select>
       <span class="field-note">${esc(D.desde)} a ${esc(D.hasta)} · el rango de la matriz de arriba
         · cada especie arranca en 100</span>
-    </div>`;
-  if(!S.lineas.length) return h + `<div class="field-note">Ninguna especie de ${esc(_rshB100.sector)} tiene precio en el rango.</div></div>`;
+    </div>` + chips;
+  if(!TODAS.lineas.length) return h + `<div class="field-note">Ninguna especie de ${esc(_rshB100.sector)} tiene precio en el rango.</div></div>`;
+  if(!S.lineas.length && !S.ref) return h + `<div class="field-note">Marca al menos una especie.</div></div>`;
   // --- SVG ---
   const W = 900, H = 300, L = 44, R = 70, T = 10, B = 24;
   const todas = S.fechas, n = todas.length;
   const xi = f => L + (n <= 1 ? 0 : todas.indexOf(f) / (n - 1) * (W - L - R));
   const vals = [].concat(...S.lineas.map(l=>l.val), S.ref ? S.ref.val : []).filter(v=>isFinite(v));
+  if(!vals.length) return h + `<div class="field-note">Marca al menos una especie.</div></div>`;
   let lo = Math.min(...vals), hi = Math.max(...vals);
   if(hi - lo < 1){ hi += .5; lo -= .5; }
   const pad = (hi - lo) * .06; lo -= pad; hi += pad;
@@ -43620,8 +43662,8 @@ function _rshBase100Html(D){
     o += `<text x="${xi(f)}" y="${H-6}" font-size="10" fill="#94a3b8" text-anchor="${k===0?'start':k===2?'end':'middle'}">${esc(f)}</text>`;
   });
   if(S.ref) o += `<path d="${path(S.ref.fechas, S.ref.val)}" fill="none" stroke="#64748b" stroke-width="1.3" stroke-dasharray="5,4"/>`;
-  S.lineas.forEach((l,k)=>{
-    o += `<path d="${path(l.fechas, l.val)}" fill="none" stroke="${RSH_B100_COLORES[k % RSH_B100_COLORES.length]}" stroke-width="1.6"/>`;
+  S.lineas.forEach(l=>{
+    o += `<path d="${path(l.fechas, l.val)}" fill="none" stroke="${colorDe[l.tk]}" stroke-width="1.6"/>`;
   });
   if(S.lineas.length > 1){
     const fp = S.fechas.filter((f,k)=>S.prom[k] != null), vp = S.prom.filter(v=>v != null);
@@ -43634,7 +43676,7 @@ function _rshBase100Html(D){
       <b>${esc(nom)}</b> <span style="color:${v>=100?'var(--buy,#22c55e)':'var(--sell,#ef4444)'};">${v.toFixed(1)}
       (${v>=100?'+':''}${(v-100).toFixed(1)}%)</span></span>`;
   let ley = S.lineas.slice().sort((a,b)=>ult(b)-ult(a))
-    .map(l => fila(RSH_B100_COLORES[S.lineas.indexOf(l) % RSH_B100_COLORES.length], l.tk, ult(l))).join('');
+    .map(l => fila(colorDe[l.tk], l.tk, ult(l))).join('');
   if(S.lineas.length > 1){
     const vp = S.prom.filter(v=>v != null);
     if(vp.length) ley += fila('#e5e7eb', 'Promedio ' + _rshB100.sector, vp[vp.length-1], 'dotted');
@@ -45764,7 +45806,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-16 14:00 UTC · v446';
+const BUILD_ID = '2026-12-16 14:20 UTC · v447';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
