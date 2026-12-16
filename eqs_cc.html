@@ -40678,8 +40678,12 @@ function _rshTablaTecnico(){
       <span class="field-note">cierre ${esc(fecha)} · RSI 14 ruedas (rojo ≥ 70 sobrecompra, verde ≤ 30 sobreventa)
         · máx/mín de 52 semanas · medias de 50 y 200 ruedas</span>
       <span style="flex:1;"></span>
-      <button class="btn small purple" onclick="rshTecCopiar(this)">Copiar para Bloomberg</button>
+      <button class="btn small purple" onclick="rshTecCopiarImagen(this)">📷 Copiar imagen</button>
+      <button class="btn small ghost" onclick="rshTecDescargarImagen()">PNG</button>
+      <button class="btn small ghost" onclick="rshTecCopiar(this)">Copiar tabla</button>
     </div>
+    <div id="rshTecImagen" style="padding:6px;">
+    <div style="font-size:12px;font-weight:600;margin:0 0 6px 2px;">Credicorp Capital · Técnico RVL${_rshTec.sector ? ' · ' + esc(_rshTec.sector) : ''} · cierre ${esc(fecha)}</div>
     <div style="overflow:auto;"><table style="width:100%;font-size:12px;border-collapse:collapse;">
       <thead><tr style="background:var(--bg-2,#0f1116);">
         <th style="padding:6px 8px;text-align:left;cursor:pointer;" onclick="rshTecOrden('tk')">Especie${_rshTec.orden==='tk'?(_rshTec.desc?' ▾':' ▴'):''}</th>
@@ -40703,7 +40707,7 @@ function _rshTablaTecnico(){
         <td class="num" style="padding:5px 8px;">${p(x.vs200)}</td>
         <td style="padding:5px 8px;white-space:nowrap;">${tend(x)}</td>
         <td class="num" style="padding:5px 8px;">${x.vol == null ? '—' : n(x.vol,1) + '%'}</td></tr>`).join('')}
-      </tbody></table></div>
+      </tbody></table></div></div>
     <div class="field-note" style="margin-top:6px;">Tendencia = media de 50 contra media de 200 (▲ si la de 50 está arriba). Cruce: pasó en las últimas 10 ruedas. Sin 200 ruedas de historia sale sin MA200 ni tendencia.</div>
   </div>`;
 }
@@ -40720,8 +40724,66 @@ function _rshTecTexto(){
   L.push(''); L.push('RSI: * sobrecompra (>=70) · ! sobreventa (<=30)');
   return L.join('\n');
 }
+// Tabla para Outlook/Excel: estilos en línea (Outlook ignora las clases).
+function _rshTecHtml(){
+  const F = _rshTecVisibles();
+  const esc = (typeof _esc === 'function') ? _esc : (x=>String(x==null?'':x));
+  const n = (v, d) => v == null ? '—' : v.toLocaleString('es-CO', {minimumFractionDigits:d, maximumFractionDigits:d});
+  const td = 'padding:3px 8px;border:1px solid #d0d5dd;font-family:Arial;font-size:10pt;';
+  const R = td + 'text-align:right;';
+  const p = v => v == null ? `<td style="${R}">—</td>`
+    : `<td style="${R}color:${v>=0?'#15803d':'#b91c1c'};">${v>=0?'+':''}${n(v,1)}%</td>`;
+  const rsi = v => v == null ? `<td style="${R}">—</td>`
+    : `<td style="${R}${v>=70?'background:#fde2e2;color:#b91c1c;font-weight:bold;':v<=30?'background:#dcfce7;color:#15803d;font-weight:bold;':''}">${n(v,0)}</td>`;
+  const fecha = F.length ? F.map(x=>x.fecha).reduce((a,b)=>a>b?a:b) : '';
+  const th = t => `<th style="${td}background:#1f2a44;color:#fff;text-align:center;">${t}</th>`;
+  return `<p style="font-family:Arial;font-size:10pt;margin:0 0 4px;"><b>Técnico RVL${_rshTec.sector ? ' · ' + esc(_rshTec.sector) : ''}</b> · cierre ${esc(fecha)}</p>
+<table style="border-collapse:collapse;"><tr>${['Especie','Sector','Último','Día','RSI 14','Máx 52s','vs máx','Mín 52s','vs mín','YTD','vs MA50','vs MA200','Tendencia','Vol 30d'].map(th).join('')}</tr>
+${F.map(x=>`<tr><td style="${td}font-weight:bold;">${esc(x.tk)}</td><td style="${td}">${esc(x.sector)}</td>
+<td style="${R}">${n(x.ult,0)}</td>${p(x.varDia)}${rsi(x.rsi)}<td style="${R}">${n(x.max52,0)}</td>${p(x.vsMax)}
+<td style="${R}">${n(x.min52,0)}</td>${p(x.vsMin)}${p(x.ytd)}${p(x.vs50)}${p(x.vs200)}
+<td style="${td}">${x.tend ? (x.tend==='alcista'?'▲ alcista':'▼ bajista') + (x.cruce ? (x.cruce==='dorado'?' · cruce dorado':' · cruce de la muerte') : '') : '—'}</td>
+<td style="${R}">${x.vol == null ? '—' : n(x.vol,1) + '%'}</td></tr>`).join('\n')}</table>
+<p style="font-family:Arial;font-size:8pt;color:#667085;margin:4px 0 0;">RSI 14: rojo ≥ 70 sobrecompra, verde ≤ 30 sobreventa · Tendencia: media de 50 vs media de 200 ruedas.</p>`;
+}
+// La tabla vive en una caja con scroll: para la foto se suelta el scroll y la
+// caja toma el ancho completo de la tabla, así no sale cortada la última columna.
+async function _rshTecCanvas(){
+  const caja = document.getElementById('rshTecImagen');
+  if(!caja) throw new Error('no hay tabla');
+  const sc = caja.querySelector('div[style*="overflow"]');
+  const tb = caja.querySelector('table');
+  const antes = { c: caja.style.width, s: sc ? sc.style.overflow : '' , t: tb ? tb.style.width : '' };
+  try{
+    if(sc) sc.style.overflow = 'visible';
+    if(tb) tb.style.width = 'auto';
+    caja.style.width = ((tb ? tb.scrollWidth : caja.scrollWidth) + 12) + 'px';
+    return await _rshParCanvas('rshTecImagen');
+  } finally {
+    caja.style.width = antes.c; if(sc) sc.style.overflow = antes.s; if(tb) tb.style.width = antes.t;
+  }
+}
+async function rshTecCopiarImagen(btn){
+  try{
+    const canvas = await _rshTecCanvas();
+    const blob = await new Promise(r=>canvas.toBlob(r, 'image/png'));
+    await navigator.clipboard.write([new ClipboardItem({'image/png': blob})]);
+    if(btn){ const t = btn.innerHTML; btn.innerHTML = '✓ Copiada'; setTimeout(()=>{ btn.innerHTML = t; }, 1400); }
+  }catch(e){ alert('No se pudo copiar la imagen (' + e.message + ').\n\nUsá "PNG".'); }
+}
+async function rshTecDescargarImagen(){
+  try{
+    const F = _rshTecVisibles(); const f = F.length ? F.map(x=>x.fecha).reduce((a,b)=>a>b?a:b) : '';
+    _bajarCanvas(await _rshTecCanvas(), `Tecnico_RVL_${f.replace(/-/g,'')}.png`);
+  }catch(e){ alert('No se pudo generar la imagen: ' + e.message); }
+}
 async function rshTecCopiar(btn){
-  try{ await navigator.clipboard.writeText(_rshTecTexto());
+  try{
+    if(typeof ClipboardItem !== 'undefined' && navigator.clipboard.write){
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/html':  new Blob([_rshTecHtml()],  {type:'text/html'}),
+        'text/plain': new Blob([_rshTecTexto()], {type:'text/plain'}) })]);
+    } else await navigator.clipboard.writeText(_rshTecTexto());
        if(btn){ const t = btn.textContent; btn.textContent = '✓ Copiado'; setTimeout(()=>{ btn.textContent = t; }, 1400); } }
   catch(e){ alert('No se pudo copiar: ' + e.message); }
 }
@@ -46061,7 +46123,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-16 18:39 UTC · v451';
+const BUILD_ID = '2026-12-16 18:52 UTC · v452';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
