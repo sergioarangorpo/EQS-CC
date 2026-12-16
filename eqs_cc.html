@@ -935,6 +935,7 @@
           <button class="btn small ghost" onclick="rshVista('volumen')" id="rshB7">Volumen y subasta</button>
           <button class="btn small ghost" onclick="rshVista('pares')" id="rshB8" style="display:none;">AFP vs. pares</button>
           <button class="btn small ghost" onclick="rshVista('estadisticas')" id="rshB9">Estadísticas</button>
+          <button class="btn small ghost" onclick="rshVista('tecnico')" id="rshB10">Técnico</button>
           <!-- COPIAR LO QUE SEA, DESDE DONDE SEA (Sergio, 10-nov).
                *"La idea es que en los módulos pueda copiar y pegar data
                relevante de cualquier cosa por donde navegue para pegarlo
@@ -40558,6 +40559,173 @@ function _rshEstTexto(filas){
   });
   return L.join('\n');
 }
+// =====================================================================
+// TÉCNICO (RVL) — Sergio, 16-dic
+// =====================================================================
+// RSI 14, máximo y mínimo de 52 semanas, YTD, medias de 50 y 200 ruedas y
+// volatilidad de 30 ruedas, por especie del COLCAP. Sale de la MISMA serie
+// que ya baja la matriz (`_rshMtz.crudo`, cierres de la BVC): cero
+// consultas nuevas si la matriz ya está cargada.
+const _rshTec = { orden:'rsi', desc:true, sector:'', intentado:false, cargando:false };
+
+function _tecRSI(c, n){
+  n = n || 14;
+  if(c.length < n + 1) return null;
+  let g = 0, p = 0;
+  for(let i = 1; i <= n; i++){ const d = c[i] - c[i-1]; if(d > 0) g += d; else p -= d; }
+  g /= n; p /= n;
+  for(let i = n + 1; i < c.length; i++){       // suavizado de Wilder
+    const d = c[i] - c[i-1];
+    g = (g * (n - 1) + Math.max(d, 0)) / n;
+    p = (p * (n - 1) + Math.max(-d, 0)) / n;
+  }
+  if(p === 0) return 100;
+  return 100 - 100 / (1 + g / p);
+}
+const _tecSMA = (c, n) => c.length >= n ? c.slice(-n).reduce((a,b)=>a+b,0) / n : null;
+
+function _rshTecnicoFilas(){
+  const C = _rshMtz.crudo;
+  if(!C) return [];
+  const hoy = new Date(), hace1a = new Date(hoy); hace1a.setFullYear(hoy.getFullYear() - 1);
+  const isoA = d => d.toISOString().slice(0,10);
+  const ini52 = isoA(hace1a);
+  const out = [];
+  C.isins.forEach(i=>{
+    const S = C.series[i]; if(!S || S.cierres.length < 2) return;
+    const f = S.fechas, c = S.cierres, n = c.length;
+    const tk = _rshTickerPelado(S.ticker);
+    const ult = c[n-1], ant = c[n-2];
+    let mx = -Infinity, mn = Infinity, fMx = '', fMn = '';
+    for(let k = 0; k < n; k++) if(f[k] >= ini52){
+      if(c[k] > mx){ mx = c[k]; fMx = f[k]; }
+      if(c[k] < mn){ mn = c[k]; fMn = f[k]; }
+    }
+    // YTD contra el último cierre del año anterior.
+    const anio = f[n-1].slice(0,4);
+    let base = null; for(let k = n - 1; k >= 0; k--) if(f[k] < anio + '-01-01'){ base = c[k]; break; }
+    const s50 = _tecSMA(c, 50), s200 = _tecSMA(c, 200);
+    // Cruce de las medias en las últimas 10 ruedas.
+    let cruce = '';
+    if(n >= 210){
+      const sm = (k, m) => c.slice(k - m, k).reduce((a,b)=>a+b,0) / m;
+      const hoyArr = sm(n, 50) > sm(n, 200), antes = sm(n - 10, 50) > sm(n - 10, 200);
+      if(hoyArr !== antes) cruce = hoyArr ? 'dorado' : 'muerte';
+    }
+    // Volatilidad 30 ruedas, anualizada.
+    let vol = null;
+    if(n >= 31){
+      const r = []; for(let k = n - 30; k < n; k++) r.push(Math.log(c[k] / c[k-1]));
+      const m = r.reduce((a,b)=>a+b,0) / r.length;
+      vol = Math.sqrt(r.reduce((a,b)=>a+(b-m)*(b-m),0) / (r.length - 1)) * Math.sqrt(252) * 100;
+    }
+    out.push({ tk, sector: (C.sectorDe || {})[tk] || '', fecha: f[n-1], ult,
+      varDia: (ult / ant - 1) * 100, rsi: _tecRSI(c.slice(-200), 14),
+      max52: isFinite(mx) ? mx : null, min52: isFinite(mn) ? mn : null, fMx, fMn,
+      vsMax: isFinite(mx) ? (ult / mx - 1) * 100 : null, vsMin: isFinite(mn) ? (ult / mn - 1) * 100 : null,
+      ytd: base ? (ult / base - 1) * 100 : null,
+      vs50: s50 ? (ult / s50 - 1) * 100 : null, vs200: s200 ? (ult / s200 - 1) * 100 : null,
+      tend: (s50 && s200) ? (s50 > s200 ? 'alcista' : 'bajista') : '', cruce, vol, ruedas: n });
+  });
+  return out;
+}
+
+function rshTecOrden(k){
+  if(_rshTec.orden === k) _rshTec.desc = !_rshTec.desc; else { _rshTec.orden = k; _rshTec.desc = true; }
+  rshPintar();
+}
+function rshTecSector(v){ _rshTec.sector = v || ''; rshPintar(); }
+
+function _rshTecVisibles(){
+  let F = _rshTecnicoFilas();
+  if(_rshTec.sector) F = F.filter(x => x.sector === _rshTec.sector);
+  const k = _rshTec.orden, sg = _rshTec.desc ? -1 : 1;
+  return F.sort((a,b)=>{
+    const va = a[k], vb = b[k];
+    if(va == null && vb == null) return 0; if(va == null) return 1; if(vb == null) return -1;
+    return (typeof va === 'string' ? va.localeCompare(vb) : (va - vb)) * sg;
+  });
+}
+
+function _rshTablaTecnico(){
+  const esc = (typeof _esc === 'function') ? _esc : (x=>String(x==null?'':x));
+  if(_rshMtz.cargando) return `<div class="panel field-note">Cargando precios…</div>`;
+  if(!(_rshMtz.crudo && _rshMtz.modulo === _rshModulo))
+    return `<div class="panel field-note">${esc(_rshMtz.msg || 'Sin precios todavía.')}
+      <button class="btn small" style="margin-left:8px;" onclick="_rshTec.intentado=false;rshCargarMatriz()">Cargar</button></div>`;
+  const F = _rshTecVisibles();
+  const sectores = [...new Set(_rshTecnicoFilas().map(x=>x.sector).filter(Boolean))].sort();
+  const n = (v, d) => v == null ? '—' : v.toLocaleString('es-CO', {minimumFractionDigits:d, maximumFractionDigits:d});
+  const p = v => v == null ? '—' : `<span style="color:${v>=0?'var(--buy,#22c55e)':'var(--sell,#ef4444)'};">${v>=0?'+':''}${n(v,1)}%</span>`;
+  const rsi = v => {
+    if(v == null) return '—';
+    const st = v >= 70 ? 'background:rgba(239,68,68,.18);color:#ef4444;font-weight:600;'
+             : v <= 30 ? 'background:rgba(34,197,94,.18);color:#22c55e;font-weight:600;' : '';
+    const et = v >= 70 ? ' sobrecompra' : v <= 30 ? ' sobreventa' : '';
+    return `<span style="${st}padding:1px 6px;border-radius:4px;">${n(v,0)}${et}</span>`;
+  };
+  const th = (k, t, tit) => `<th style="padding:6px 8px;text-align:right;cursor:pointer;white-space:nowrap;" title="${tit||''}"
+      onclick="rshTecOrden('${k}')">${t}${_rshTec.orden===k ? (_rshTec.desc?' ▾':' ▴') : ''}</th>`;
+  const tend = x => x.tend ? `${x.tend === 'alcista' ? '▲' : '▼'} ${x.tend}` +
+      (x.cruce ? ` <b style="color:${x.cruce==='dorado'?'#eab308':'#ef4444'};">· cruce ${x.cruce === 'dorado' ? 'dorado' : 'de la muerte'}</b>` : '') : '—';
+  const fecha = F.length ? F.map(x=>x.fecha).reduce((a,b)=>a>b?a:b) : '';
+  return `<div class="panel">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+      <b style="font-size:13px;">Análisis técnico · RVL</b>
+      <select onchange="rshTecSector(this.value)" style="font-size:12px;">
+        <option value="">Todos los sectores</option>
+        ${sectores.map(x=>`<option ${x===_rshTec.sector?'selected':''}>${esc(x)}</option>`).join('')}</select>
+      <span class="field-note">cierre ${esc(fecha)} · RSI 14 ruedas (rojo ≥ 70 sobrecompra, verde ≤ 30 sobreventa)
+        · máx/mín de 52 semanas · medias de 50 y 200 ruedas</span>
+      <span style="flex:1;"></span>
+      <button class="btn small purple" onclick="rshTecCopiar(this)">Copiar para Bloomberg</button>
+    </div>
+    <div style="overflow:auto;"><table style="width:100%;font-size:12px;border-collapse:collapse;">
+      <thead><tr style="background:var(--bg-2,#0f1116);">
+        <th style="padding:6px 8px;text-align:left;cursor:pointer;" onclick="rshTecOrden('tk')">Especie${_rshTec.orden==='tk'?(_rshTec.desc?' ▾':' ▴'):''}</th>
+        <th style="padding:6px 8px;text-align:left;cursor:pointer;" onclick="rshTecOrden('sector')">Sector</th>
+        ${th('ult','Último')}${th('varDia','Día')}${th('rsi','RSI 14')}
+        ${th('max52','Máx 52s')}${th('vsMax','vs máx')}${th('min52','Mín 52s')}${th('vsMin','vs mín')}
+        ${th('ytd','YTD')}${th('vs50','vs MA50','Precio contra la media de 50 ruedas')}${th('vs200','vs MA200','Precio contra la media de 200 ruedas')}
+        <th style="padding:6px 8px;text-align:left;">Tendencia</th>${th('vol','Vol 30d','Volatilidad anualizada de 30 ruedas')}
+      </tr></thead><tbody>${F.map(x=>`<tr style="border-top:1px solid var(--line,#232938);">
+        <td style="padding:5px 8px;"><b>${esc(x.tk)}</b></td>
+        <td style="padding:5px 8px;opacity:.75;">${esc(x.sector)}</td>
+        <td class="num" style="padding:5px 8px;">${n(x.ult,0)}</td>
+        <td class="num" style="padding:5px 8px;">${p(x.varDia)}</td>
+        <td class="num" style="padding:5px 8px;">${rsi(x.rsi)}</td>
+        <td class="num" style="padding:5px 8px;" title="${esc(x.fMx)}">${n(x.max52,0)}</td>
+        <td class="num" style="padding:5px 8px;">${p(x.vsMax)}</td>
+        <td class="num" style="padding:5px 8px;" title="${esc(x.fMn)}">${n(x.min52,0)}</td>
+        <td class="num" style="padding:5px 8px;">${p(x.vsMin)}</td>
+        <td class="num" style="padding:5px 8px;">${p(x.ytd)}</td>
+        <td class="num" style="padding:5px 8px;">${p(x.vs50)}</td>
+        <td class="num" style="padding:5px 8px;">${p(x.vs200)}</td>
+        <td style="padding:5px 8px;white-space:nowrap;">${tend(x)}</td>
+        <td class="num" style="padding:5px 8px;">${x.vol == null ? '—' : n(x.vol,1) + '%'}</td></tr>`).join('')}
+      </tbody></table></div>
+    <div class="field-note" style="margin-top:6px;">Tendencia = media de 50 contra media de 200 (▲ si la de 50 está arriba). Cruce: pasó en las últimas 10 ruedas. Sin 200 ruedas de historia sale sin MA200 ni tendencia.</div>
+  </div>`;
+}
+
+function _rshTecTexto(){
+  const F = _rshTecVisibles();
+  const f1 = v => v == null ? '-' : (v>=0?'+':'') + v.toFixed(1) + '%';
+  const pad = (s, w) => String(s).padEnd(w).slice(0, w);
+  const padL = (s, w) => String(s).padStart(w).slice(-w);
+  const L = [pad('Especie',11) + padL('Ultimo',9) + padL('RSI14',7) + padL('vsMax52',9) + padL('vsMin52',9) + padL('YTD',8) + '  Tendencia'];
+  F.forEach(x => L.push(pad(x.tk,11) + padL(x.ult.toLocaleString('en-US',{maximumFractionDigits:0}),9) +
+    padL(x.rsi == null ? '-' : x.rsi.toFixed(0) + (x.rsi >= 70 ? '*' : x.rsi <= 30 ? '!' : ''),7) +
+    padL(f1(x.vsMax),9) + padL(f1(x.vsMin),9) + padL(f1(x.ytd),8) + '  ' + (x.tend || '-') + (x.cruce ? ' (cruce ' + x.cruce + ')' : '')));
+  L.push(''); L.push('RSI: * sobrecompra (>=70) · ! sobreventa (<=30)');
+  return L.join('\n');
+}
+async function rshTecCopiar(btn){
+  try{ await navigator.clipboard.writeText(_rshTecTexto());
+       if(btn){ const t = btn.textContent; btn.textContent = '✓ Copiado'; setTimeout(()=>{ btn.textContent = t; }, 1400); } }
+  catch(e){ alert('No se pudo copiar: ' + e.message); }
+}
+
 function rshEstCopiar(btn){
   const filas = _rshEstParaSacar();
   if(!filas.length){ alert('No hay especies para copiar con ese filtro.'); return; }
@@ -40639,10 +40807,13 @@ function rshPintar(){
   // "AFP vs. pares" es de RVI: en RVL el botón no se ve, y si se venía de
   // RVI con esa vista abierta se cae al resumen en vez de quedar en blanco.
   if(_rshVista === 'pares' && _rshModulo !== 'RVI') _rshVista = 'resumen';
-  ['rshB0','rshB1','rshB2','rshB3','rshB4','rshB5','rshB6','rshB7','rshB8','rshB9'].forEach((id,i)=>{
+  // Técnico: por ahora solo RVL (RVI va con Bloomberg, 16-dic).
+  if(_rshVista === 'tecnico' && _rshModulo !== 'RVL') _rshVista = 'resumen';
+  { const b10 = document.getElementById('rshB10'); if(b10) b10.style.display = (_rshModulo === 'RVL') ? '' : 'none'; }
+  ['rshB0','rshB1','rshB2','rshB3','rshB4','rshB5','rshB6','rshB7','rshB8','rshB9','rshB10'].forEach((id,i)=>{
     const b = document.getElementById(id);
     if(b) b.classList.toggle('ghost',
-      ['calendario','resumen','especie','fondo','evolucion','spreads','dividendos','volumen','pares','estadisticas'][i] !== _rshVista);
+      ['calendario','resumen','especie','fondo','evolucion','spreads','dividendos','volumen','pares','estadisticas','tecnico'][i] !== _rshVista);
   });
   { const b8 = document.getElementById('rshB8'); if(b8) b8.style.display = (_rshModulo === 'RVI') ? '' : 'none'; }
   // Los dos botones de la barra comparten `data-mod="Research"`, asi que
@@ -40665,6 +40836,12 @@ function rshPintar(){
   else if(_rshVista === 'spreads')    c.innerHTML = _rshTablaSpread();
   else if(_rshVista === 'dividendos') c.innerHTML = _rshTablaDividendos();
   else if(_rshVista === 'pares')      c.innerHTML = _rshTablaPares();
+  else if(_rshVista === 'tecnico'){
+    c.innerHTML = _rshTablaTecnico();
+    if(!_rshTec.cargando && !(_rshMtz.crudo && _rshMtz.modulo === _rshModulo) && !_rshMtz.cargando && !_rshTec.intentado){
+      _rshTec.intentado = true; rshCargarMatriz();
+    }
+  }
   else if(_rshVista === 'estadisticas'){
     c.innerHTML = _rshTablaEstadisticas();
     const E = _rshEst[_rshModulo];
@@ -45884,7 +46061,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-16 17:05 UTC · v450';
+const BUILD_ID = '2026-12-16 18:39 UTC · v451';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
