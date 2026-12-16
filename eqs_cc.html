@@ -37324,7 +37324,16 @@ function _rviPatasEjecutadas(){
     .filter(r => (typeof _rviMarcadas !== 'undefined') && _rviMarcadas.has(r.id));
   const _act = (typeof lineaActiva !== 'undefined' && typeof emsxData !== 'undefined')
     ? emsxData.find(r => r.id === lineaActiva) : null;
-  const marcadas = (_act && !_marc.some(r => r.id === _act.id)) ? _marc.concat([_act]) : _marc;
+  let marcadas = (_act && !_marc.some(r => r.id === _act.id)) ? _marc.concat([_act]) : _marc;
+  // SOLO LA MISMA ESPECIE (Sergio, 16-dic). Una tilde que quedó puesta de otra
+  // operación se metía como pata: la compra de 88 IAU de Aval guardó también
+  // la venta de 2.870 IBTA, y el dashboard mostró una pérdida de ~USD 17.000.
+  // Una pata de otra especie nunca es nuestra ejecución de ESTA.
+  if(_act){
+    const _k = r => String((r && (r.isin || tickerLimpioRVI(r.especie))) || '').toUpperCase();
+    const kAct = _k(_act);
+    if(kAct) marcadas = marcadas.filter(r => _k(r) === kAct);
+  }
   return _rviLineasEjec(marcadas).map(r=>({
     emsxId: r.id,
     broker: String(r.broker||'').toUpperCase().trim(),
@@ -46123,7 +46132,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-16 18:52 UTC · v452';
+const BUILD_ID = '2026-12-16 20:59 UTC · v453';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
