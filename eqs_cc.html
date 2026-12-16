@@ -43193,11 +43193,11 @@ function _rshResumenHtml(d){
 // `height`, solo viewBox y width:100%, para que ocupen el ancho. html2canvas
 // no sabe medir un svg asi y lo dibuja EN BLANCO. Se le fijan las medidas
 // reales en px mientras dura la captura y se devuelven como estaban.
-async function _rshParCanvas(){
+async function _rshParCanvas(idCaja){
   if(typeof html2canvas === 'undefined')
     throw new Error('no cargó html2canvas (revisa la conexión)');
-  const caja = document.getElementById('rshParImagen');
-  if(!caja) throw new Error('no hay un par abierto');
+  const caja = document.getElementById(idCaja || 'rshParImagen');
+  if(!caja) throw new Error(idCaja ? 'no hay gráfico abierto' : 'no hay un par abierto');
   const svgs = Array.prototype.slice.call(caja.querySelectorAll('svg'));
   const antes = svgs.map(g=>({ g,
     w: g.getAttribute('width'), h: g.getAttribute('height'),
@@ -43230,6 +43230,26 @@ async function copiarParImagen(btn){
     alert('No se pudo copiar la imagen (' + e.message + ').\n\nUsá "Descargar PNG".');
   }
 }
+// Base 100: mismos botones que el par (Sergio, 16-dic).
+async function copiarB100Imagen(btn){
+  try{
+    const canvas = await _rshParCanvas('rshB100Imagen');
+    const blob = await new Promise(r=>canvas.toBlob(r, 'image/png'));
+    await navigator.clipboard.write([new ClipboardItem({'image/png': blob})]);
+    if(btn){ const p = btn.innerHTML; btn.innerHTML = '✓ Copiada';
+             setTimeout(()=>{ btn.innerHTML = p; }, 1400); }
+  }catch(e){
+    alert('No se pudo copiar la imagen (' + e.message + ').\n\nUsá "Descargar PNG".');
+  }
+}
+async function descargarB100Imagen(){
+  try{
+    const d = _rshMtz.datos || {};
+    const slug = String(_rshB100.sector || 'sector').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\w]+/g,'_');
+    _bajarCanvas(await _rshParCanvas('rshB100Imagen'), `Base100_${slug}_${(d.hasta||'').replace(/-/g,'')}.png`);
+  }catch(e){ alert('No se pudo generar la imagen: ' + e.message); }
+}
+
 async function descargarParImagen(){
   try{
     const d = _rshSpr.datos || {};
@@ -43637,6 +43657,9 @@ function _rshBase100Html(D){
       </select>
       <span class="field-note">${esc(D.desde)} a ${esc(D.hasta)} · el rango de la matriz de arriba
         · cada especie arranca en 100</span>
+      <span style="flex:1;"></span>
+      <button class="btn small purple" onclick="copiarB100Imagen(this)">Copiar imagen</button>
+      <button class="btn small" onclick="descargarB100Imagen()">Descargar PNG</button>
     </div>` + chips;
   if(!TODAS.lineas.length) return h + `<div class="field-note">Ninguna especie de ${esc(_rshB100.sector)} tiene precio en el rango.</div></div>`;
   if(!S.lineas.length && !S.ref) return h + `<div class="field-note">Marca al menos una especie.</div></div>`;
@@ -43682,8 +43705,12 @@ function _rshBase100Html(D){
     if(vp.length) ley += fila('#e5e7eb', 'Promedio ' + _rshB100.sector, vp[vp.length-1], 'dotted');
   }
   if(S.ref) ley += fila('#64748b', 'ICOLCAP (ref.)', ult(S.ref), 'dashed');
-  return h + `<svg viewBox="0 0 ${W} ${H}" style="display:block;width:100%;height:auto;">${o}</svg>
-    <div style="margin-top:6px;">${ley}</div></div>`;
+  // Lo que va en la imagen: título + gráfico + leyenda (sin chips ni botones).
+  return h + `<div id="rshB100Imagen" style="padding:8px 6px;">
+    <div style="font-size:13px;font-weight:600;margin-bottom:4px;">Base 100 · ${esc(_rshB100.sector)}
+      <span style="font-weight:400;opacity:.7;font-size:11.5px;"> · ${esc(D.desde)} a ${esc(D.hasta)}</span></div>
+    <svg viewBox="0 0 ${W} ${H}" style="display:block;width:100%;height:auto;">${o}</svg>
+    <div style="margin-top:6px;">${ley}</div></div></div>`;
 }
 
 function _rshTablaSpread(){
@@ -45806,7 +45833,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-16 14:20 UTC · v447';
+const BUILD_ID = '2026-12-16 14:25 UTC · v448';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
