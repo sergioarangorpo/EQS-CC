@@ -18997,7 +18997,7 @@ async function guardarCierreDelDia(opts){
 // Texto corto para los chats de Bloomberg. Es TEXTO PLANO (no imagen) porque
 // JAJ lo copia y lo pega en el chat, donde no se pueden mandar imágenes.
 // Todo en USD y en inglés, que es como lo leen los clientes de afuera.
-function textoBloomberg(){
+function textoBloomberg(soloPartes){
   const num = v => Number(String(v||'').replace(/,/g,'')) || 0;
   const colcapVar = leerPct((document.getElementById('infColcapVar')||{}).value);
   const usdcop = usdcopActual();
@@ -19019,7 +19019,9 @@ function textoBloomberg(){
   const conMov  = cont.filter(d=>d.trades >= 5);
   const suben   = conMov.slice().sort((a,b)=>b.varPct-a.varPct).slice(0,3);
   const bajan   = conMov.slice().sort((a,b)=>a.varPct-b.varPct).slice(0,3);
-  const bloques = mayoresBloques(3);
+  // BLOQUES (Sergio, 16-dic): los 3 más grandes siempre; el 4.º y el 5.º
+  // solo si pasan de USD 1MM.
+  const bloques = mayoresBloques(5).filter((b,k)=> k < 3 || b.monto / usdcop >= 1e6);
   const pct = v => (v>=0?'+':'') + v.toFixed(2) + '%';
   // Une una lista en inglés: "A, B and C".
   const y = arr => arr.length <= 1 ? (arr[0]||'') : arr.slice(0,-1).join(', ') + ' and ' + arr[arr.length-1];
@@ -19037,25 +19039,53 @@ function textoBloomberg(){
     .sort((a,b)=> montoNuestro[b] - montoNuestro[a])
     .slice(0, 8);
 
-  const L = [];
-  L.push('{CO} COLOMBIA {CO}');
-  L.push(`MKT DATA: COLCAP ${pct(colcapVar)} VOL ${MM(total)}. Most active names: ` +
-         y(porVol.slice(0,3).map(d=>`${d.esp} ${MM(d.monto)}`)) + '.');
-  L.push('WHAT TO WATCH:');
-  L.push(`• Market closed ${colcapVar>=0?'higher':'lower'}, with COLCAP ${colcapVar>=0?'up':'down'} ` +
+  // EL MISMO ESQUELETO QUE CHILE (Sergio, 16-dic): aire entre secciones,
+  // viñetas "* " y "CREDICORP IS ACTIVE ON:". Se arma como PARTES para que el
+  // texto plano (Bloomberg) y el HTML (Outlook) salgan de lo mismo.
+  const P = {
+    titulo: '{CO} COLOMBIA {CO}',
+    mkt: `COLCAP ${pct(colcapVar)}, VOL ${MM(total)}. Most active names: ` +
+         y(porVol.slice(0,3).map(d=>`${d.esp} ${MM(d.monto)}`)) + '.',
+    vinetas: [],
+    bloques: bloques.length ? 'Relevant blocks: ' + y(bloques.map(b=>`${b.esp} ${MM(b.monto)}`)) + '.' : '',
+    activos: nuestras.length ? nuestras.join(', ') : '',
+  };
+  P.vinetas.push(`Market closed ${colcapVar>=0?'higher':'lower'}, with COLCAP ${colcapVar>=0?'up':'down'} ` +
          `${Math.abs(colcapVar).toFixed(2)}%, in a session with total turnover of ${MM(total)}.`);
-  L.push(`• Trading activity was led by ${porVol[0].esp}, which traded ${MM(porVol[0].monto)}` +
+  P.vinetas.push(`Trading activity was led by ${porVol[0].esp}, which traded ${MM(porVol[0].monto)}` +
          (porVol[1] ? `, followed by ${porVol[1].esp} with ${MM(porVol[1].monto)}` : '') +
          (porVol[2] ? ` and ${porVol[2].esp} with ${MM(porVol[2].monto)}` : '') + '.');
-  if(subasta) L.push(`• Closing auction volume reached ${MM(subasta.monto)}.`);
+  if(subasta) P.vinetas.push(`Closing auction volume reached ${MM(subasta.monto)}.`);
   if(suben.length && bajan.length){
-    L.push(`• Top performers were ` + y(suben.map(d=>`${d.esp} ${pct(d.varPct)}`)) +
+    P.vinetas.push(`Top performers were ` + y(suben.map(d=>`${d.esp} ${pct(d.varPct)}`)) +
            `. On the downside, ` + y(bajan.map(d=>`${d.esp} ${pct(d.varPct)}`)) + ` were the weakest names.`);
   }
-  L.push('');
-  if(bloques.length) L.push('Relevant blocks: ' + y(bloques.map(b=>`${b.esp} ${MM(b.monto)}`)) + '.');
-  if(nuestras.length) L.push('CREDICORP IS ACTIVE ON ' + nuestras.join(', '));
+  if(soloPartes) return P;
+  const L = [P.titulo, '', 'MKT DATA: ' + P.mkt, '', 'WHAT TO WATCH:', ''];
+  P.vinetas.forEach(v => L.push('* ' + v));
+  if(P.bloques){ L.push(''); L.push(P.bloques); }
+  if(P.activos){ L.push(''); L.push(''); L.push('CREDICORP IS ACTIVE ON: ' + P.activos); }
   return L.join('\n');
+}
+
+// LA VERSIÓN PARA OUTLOOK (Sergio, 16-dic). Mismas partes, con formato:
+// título grande, secciones en negrita y cada % en verde o rojo.
+function htmlBloomberg(){
+  const P = textoBloomberg(true);
+  if(!P || typeof P !== 'object') return '';
+  const e = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const color = s => e(s).replace(/([+-]\d+(?:\.\d+)?%)/g, m =>
+    `<span style="color:${m[0]==='+' ? '#15803d' : '#b91c1c'};font-weight:bold;">${m}</span>`);
+  const F = 'font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#15192C;';
+  let h = `<div style="${F}">`;
+  h += `<p style="margin:0 0 10px;font-size:14pt;font-weight:bold;">${e(P.titulo)}</p>`;
+  h += `<p style="margin:0 0 10px;"><b>MKT DATA:</b> ${color(P.mkt)}</p>`;
+  h += `<p style="margin:0 0 4px;"><b>WHAT TO WATCH:</b></p><ul style="margin:0 0 10px;">`;
+  P.vinetas.forEach(v => { h += `<li style="margin-bottom:4px;">${color(v)}</li>`; });
+  h += `</ul>`;
+  if(P.bloques) h += `<p style="margin:0 0 10px;">${color(P.bloques)}</p>`;
+  if(P.activos) h += `<p style="margin:14px 0 0;"><b>CREDICORP IS ACTIVE ON:</b> ${e(P.activos)}</p>`;
+  return h + `</div>`;
 }
 
 async function copiarTextoBloomberg(){
@@ -19063,8 +19093,23 @@ async function copiarTextoBloomberg(){
   const txt = textoBloomberg();
   if(!txt){ alert('Falta el USDCOP para calcular los montos en dólares.'); return; }
   try{
-    await navigator.clipboard.writeText(txt);
-    avisoExito('Texto copiado', 'Pégalo en el chat de Bloomberg con Ctrl+V.');
+    // DOS VERSIONES EN EL MISMO COPIADO (16-dic): Bloomberg toma el texto
+    // plano y Outlook la de formato. Si el navegador no deja escribir HTML,
+    // queda solo el texto, como antes.
+    let ok = false;
+    try{
+      if(typeof ClipboardItem !== 'undefined' && navigator.clipboard.write){
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/plain': new Blob([txt], { type:'text/plain' }),
+          'text/html':  new Blob([htmlBloomberg()], { type:'text/html' }),
+        })]);
+        ok = true;
+      }
+    }catch(_e){ ok = false; }
+    if(!ok) await navigator.clipboard.writeText(txt);
+    avisoExito('Texto copiado', ok
+      ? 'Pégalo con Ctrl+V: en Bloomberg sale como texto y en Outlook con formato.'
+      : 'Pégalo en el chat de Bloomberg con Ctrl+V.');
   }catch(e){
     // Si el navegador bloquea el portapapeles, se muestra para copiar a mano.
     const ta = document.getElementById('bbgTexto');
@@ -45833,7 +45878,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-16 14:25 UTC · v448';
+const BUILD_ID = '2026-12-16 15:20 UTC · v449';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
