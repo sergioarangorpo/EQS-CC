@@ -37985,6 +37985,10 @@ function calcularComisiones(clienteKey, tipo, qty, price, opts){
   }
   // El pacto manda sobre lo que haya decidido la tabla, para cualquier tipo.
   if(pctPactado != null) costCliente = Math.max(gross * pctPactado, minCliente);
+  // SIN COSTO (ALL-IN) = CERO AL CLIENTE (Sergio, 16-dic). El botón ya existía
+  // y el resumen lo respetaba, pero el cálculo que se GUARDA no lo miraba: una
+  // RFQE all-in de Porvenir (71.475 EWY) quedó con 285,90 de comisión.
+  if(typeof _modoRVI !== 'undefined' && _modoRVI && _modoRVI.costo === 'sin') costCliente = 0;
   // Y en los clientes de dos decimales se sube al techo: la comisión es lo que
   // cobramos, así que el medio centavo se queda acá.
   if(opts.dosDecimales) costCliente = _comNuestroFavor(costCliente);
@@ -38504,6 +38508,8 @@ function generarTC(){
                         ? grossAcc*db.comUCIT : d.qty*db.comETF);
     let costAcc     = costoClienteRVI(db.nombre || clienteKey, _costCalc);
     if(_dosDec) costAcc = _comNuestroFavor(costAcc);
+    // All-in: cero, sin mínimo (16-dic).
+    if(_modoRVI.costo === 'sin') costAcc = 0;
     // El SEC fee solo aplica a instrumentos US y solo en ventas: un UCITS no lo
     // paga (Sergio, 02-sep).
     const secFeeAcc = secFeeRVI(tipo, lado, grossAcc, isin);
@@ -45878,7 +45884,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-16 15:20 UTC · v449';
+const BUILD_ID = '2026-12-16 17:05 UTC · v450';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
