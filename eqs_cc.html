@@ -33918,7 +33918,23 @@ async function generarReporteProteccion(cliente, loteDet){
   const desconocidos = new Set();
 
   // Orden del reporte: por especie, luego por portafolio (más limpio de leer).
-  const loteOrd = [...loteDet].sort((a,b)=> String(a.especie).localeCompare(String(b.especie)) || String(a.portafolio||'').localeCompare(String(b.portafolio||'')));
+  // UN FOLIO, UNA LÍNEA POR PORTAFOLIO (Sergio, 16-dic). Cuando dos órdenes van
+  // al MISMO portafolio, el reparto parte cada folio entre las dos (cada una
+  // con su ORD_NUM) y este archivo —que no lleva número de orden— salía con el
+  // folio repetido: ISA de VOL-EQCOL, órdenes de 50.000 y 23.243, y Ana Sofía
+  // vio duplicados. Aquí se juntan las piezas del mismo folio, portafolio,
+  // especie, lado, precio y % de comisión. El archivo `credicorp_` (por orden)
+  // NO se toca: ahí cada orden con su número es correcto.
+  const _jun = new Map();
+  loteDet.forEach(f=>{
+    const k = [f.folio, f.portafolio||'', f.especie, f.lado, Number(f.precio), Number(f.comisionPct)].join('|');
+    const y = _jun.get(k);
+    if(y){
+      y.cantidad = (Number(y.cantidad)||0) + (Number(f.cantidad)||0);
+      if((Number(f.fraccion)||1) < (Number(y.fraccion)||1)) y.fraccion = f.fraccion;
+    } else _jun.set(k, { ...f });
+  });
+  const loteOrd = [..._jun.values()].sort((a,b)=> String(a.especie).localeCompare(String(b.especie)) || String(a.portafolio||'').localeCompare(String(b.portafolio||'')));
 
   let r = 2;
   loteOrd.forEach(f=>{
@@ -46132,7 +46148,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-16 20:59 UTC · v453';
+const BUILD_ID = '2026-12-16 21:34 UTC · v454';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
