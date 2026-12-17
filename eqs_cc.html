@@ -841,7 +841,7 @@
     <div class="header-right">
       <div class="market-pill" id="market-pill"><span class="dot"></span><span id="market-label">USDCOP spot abierto</span></div>
       <div class="clock" id="clock">--:--:--</div>
-      <div class="user-chip">SAR · Sergio Arango</div>
+      <div class="user-chip" id="userChip" onclick="elegirUsuarioChip()" title="Quién está usando la app. Clic para cambiar." style="cursor:pointer;">SAR · Sergio Arango</div>
     </div>
   </header>
 
@@ -2620,7 +2620,7 @@
         <select id="selUsuario" onchange="cambiarUsuario(this.value)" style="width:150px;">
           <option value="SAR">Sergio Arango</option>
           <option value="JAJ">Juan A. Jiménez</option>
-          <option value="MIG">Miguel</option>
+          <option value="MIG">Miguel Madrid</option>
         </select>
       </div>
     </div>
@@ -20416,9 +20416,32 @@ const COR_USUARIOS = { SAR:'SARANGO', JAJ:'JJIMENEZ' };
 // rastro de quién hizo cada cambio (Sergio, 24-sep).
 let USUARIO = (()=>{ try{ return localStorage.getItem('eqs_usuario') || 'SAR'; }
                      catch(e){ return 'SAR'; } })();
+// La etiqueta de arriba decía siempre "SAR · Sergio Arango", fuera quien
+// fuera. Miguel entraba como SAR sin saberlo y sus correos se pedían a nombre
+// de Sergio (17-dic). Ahora muestra el usuario real y con un clic se cambia.
+const NOMBRES_USUARIO = { SAR:'Sergio Arango', JAJ:'Juan A. Jiménez', MIG:'Miguel Madrid' };
+function pintarUsuarioChip(){
+  const c = document.getElementById('userChip');
+  if(c) c.textContent = USUARIO + ' · ' + (NOMBRES_USUARIO[USUARIO] || USUARIO);
+  const s = document.getElementById('selUsuario');
+  if(s && s.value !== USUARIO) s.value = USUARIO;
+}
+function elegirUsuarioChip(){
+  const c = document.getElementById('userChip');
+  if(!c || c.querySelector('select')) return;
+  c.innerHTML = '<select style="font:inherit;background:transparent;color:inherit;border:none;">' +
+    Object.keys(NOMBRES_USUARIO).map(k=>`<option value="${k}" ${k===USUARIO?'selected':''}>${k} · ${NOMBRES_USUARIO[k]}</option>`).join('') + '</select>';
+  const sel = c.querySelector('select');
+  sel.onclick = e => e.stopPropagation();
+  sel.onchange = () => cambiarUsuario(sel.value);
+  sel.onblur = () => pintarUsuarioChip();
+  sel.focus();
+}
 function cambiarUsuario(v){
   USUARIO = String(v||'SAR').toUpperCase();
+  if(!NOMBRES_USUARIO[USUARIO]) USUARIO = 'SAR';
   try{ localStorage.setItem('eqs_usuario', USUARIO); }catch(e){}
+  pintarUsuarioChip();
   if(typeof renderMaestroGrupos === 'function') renderMaestroGrupos();
   if(typeof aplicarPermisosPC === 'function') aplicarPermisosPC();
 }
@@ -20442,6 +20465,7 @@ const PC_DUENO = 'SAR';
 // sigue descargando y enviando a mano (Sergio).
 const PC_CORREO = ['SAR', 'MIG'];
 function aplicarPermisosPC(){
+  try{ pintarUsuarioChip(); }catch(e){}
   const mio = PC_CORREO.includes(typeof USUARIO !== 'undefined' ? USUARIO : 'SAR');
   document.querySelectorAll('.soloDueno').forEach(b=>{ b.style.display = mio ? '' : 'none'; });
   if(typeof pintarCuantosCorreo === 'function') pintarCuantosCorreo();
@@ -24814,6 +24838,7 @@ async function nuevaEspecieDesdePanel(){
 function renderMaestroGrupos(){
   const cont = document.getElementById('maestroGruposTabla');
   if(!cont) return;
+  try{ pintarUsuarioChip(); }catch(e){}
   const sel = document.getElementById('selUsuario');
   if(sel && sel.value !== USUARIO) sel.value = USUARIO;
 
@@ -46180,7 +46205,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-16 21:38 UTC · v455';
+const BUILD_ID = '2026-12-17 17:32 UTC · v456';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
