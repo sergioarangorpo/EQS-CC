@@ -1176,6 +1176,7 @@
           </tbody>
         </table>
       </div>
+      <div id="wmcoAjustesPanel"></div>
 
     </div>
 
@@ -4974,8 +4975,10 @@ function renderHistory(){
   if(operaciones.length===0){
     tbody.innerHTML = '<tr><td colspan="13" class="empty-state">Aún no hay operaciones registradas en esta sesión.</td></tr>';
     actualizarNetoPanelFX([], false);
+    try{ renderAjustesWMCO(); }catch(e){}
     return;
   }
+  try{ renderAjustesWMCO(); }catch(e){}
   // Pre-calcular los valores derivados (tasa nuestra, comisiones) una vez por
   // operación, para poder ordenar por ellos igual que por los campos crudos.
   let filas = operaciones.map(op=>{
@@ -5140,6 +5143,7 @@ function cerrarEdicionFX(){
 function guardarEdicionFX(){
   const op = operaciones.find(o=>o.id===editingId);
   if(!op) return;
+  const _usdAntes = Number(op.amount) || 0, _tasaAntes = tasaPrevioOp(op);
   op.amount = parseLocaleNumber(document.getElementById('editAmount').value);
   const nuevaRate = parseLocaleNumber(document.getElementById('editRate').value);
   if(op.modelo==='ANDES'){
@@ -5152,6 +5156,7 @@ function guardarEdicionFX(){
     op.params.spotReal = parseLocaleNumber(document.getElementById('editSpotReal').value);
   }
   op.trader = document.getElementById('editTrader').value;
+  _wmcoAnotarAjuste(op, _usdAntes, _tasaAntes, 'edición manual');
   renderHistory();
   cerrarEdicionFX();
   actualizarOperacionSupabase(op.id, { amount: op.amount, params: op.params, trader: op.trader });
@@ -14277,8 +14282,10 @@ function aplicarTasaMasivaWMCO(){
     o.params = o.params || {};
     // Se escribe en la misma llave que lee `tasaPrevioOp`, para que no queden
     // dos sitios con la tasa del cliente.
+    const _usdAntes = Number(o.amount) || 0;
     if(o.params.rateUnica != null) o.params.rateUnica = nueva; else o.params.rate = nueva;
     o.amount = usd;
+    _wmcoAnotarAjuste(o, _usdAntes, vieja, 'tasa final');
     // `verificado` NO se toca: corregir la tasa y confirmar para back office
     // son dos actos distintos (Sergio, 15-oct).
     actualizarOperacionSupabase(o.id, { amount: usd, params: o.params });
@@ -14557,6 +14564,99 @@ function _wmcoPintarCuadro(){
 
 // Aplica la corrección: por cada lado, USD = netoCOP ÷ tasa de la op elegida.
 // Actualiza la op (local + Supabase) y arma los "registrados" para el Excel.
+// =====================================================================
+// AJUSTES WMCO DEL DÍA (Sergio, 18-dic)
+// ---------------------------------------------------------------------
+// *"Cuando cambiamos los valores de lo cerrado en WMCO necesitaría tener el
+//  detalle: MLI cerrado inicial xxx, cambiado a xxxx, diferencia. Y el total
+//  abajo. Hoy fueron MLI y CITI y toca manual calcular desfases."*
+// El WMCO se registra temprano con un monto y después cambia: al cerrar el
+// cruce (giro exacto en pesos), por la tasa final del día o a mano. El USD
+// se sobrescribía y el inicial se perdía. Ahora la operación guarda el
+// PRIMER valor (el que se cerró), el último y por qué cambió, dentro de
+// `params`, que ya viaja a Supabase: no hay tabla ni columna nueva.
+function _wmcoAnotarAjuste(op, usdAntes, tasaAntes, motivo){
+  if(!op || String(op.tipoOperacion||'').toUpperCase() !== 'WMCO') return false;
+  const usdAhora = Number(op.amount) || 0, tasaAhora = tasaPrevioOp(op);
+  usdAntes = Number(usdAntes) || 0; tasaAntes = Number(tasaAntes) || 0;
+  if(Math.abs(usdAhora - usdAntes) < 0.005 && Math.abs(tasaAhora - tasaAntes) < 1e-9) return false;
+  op.params = op.params || {};
+  const a = op.params.wmcoAjuste || (op.params.wmcoAjuste = { usdInicial: usdAntes, tasaInicial: tasaAntes, motivos: [] });
+  a.usdFinal = usdAhora; a.tasaFinal = tasaAhora;
+  if(motivo && !a.motivos.includes(motivo)) a.motivos.push(motivo);
+  try{ a.hora = new Date().toLocaleTimeString('es-CO', {timeZone:'America/Bogota', hour:'2-digit', minute:'2-digit'}); }catch(e){}
+  return true;
+}
+
+// Las filas del cuadro: WMCO de hoy cuyo USD o tasa terminó distinto al inicial.
+function _wmcoAjustesDelDia(){
+  return _wmcoDelDia().filter(o => o.params && o.params.wmcoAjuste).map(o=>{
+    const a = o.params.wmcoAjuste;
+    const usd0 = Number(a.usdInicial)||0, t0 = Number(a.tasaInicial)||0;
+    const usd1 = Number(o.amount)||0,     t1 = tasaPrevioOp(o) || Number(a.tasaFinal)||0;
+    return { op:o, cliente: (typeof clienteNombres !== 'undefined' && clienteNombres[o.cliente]) || o.cliente,
+             lado: o.side === 'BUY' ? 'Compra' : 'Venta', usd0, t0, usd1, t1,
+             difUsd: redondear(usd1 - usd0, 2), difCop: redondear(usd1 * t1 - usd0 * t0, 2),
+             motivos: (a.motivos||[]).join(' + '), hora: a.hora || '' };
+  }).filter(f => Math.abs(f.difUsd) >= 0.005 || Math.abs(f.difCop) >= 0.5);
+}
+function _wmcoAjustesTotales(F){
+  const s = (lado, k) => redondear(F.filter(f=>f.lado===lado).reduce((t,f)=>t+f[k],0), 2);
+  const t = { compraUsd:s('Compra','difUsd'), ventaUsd:s('Venta','difUsd'), compraCop:s('Compra','difCop'), ventaCop:s('Venta','difCop') };
+  t.netoUsd = redondear(t.compraUsd - t.ventaUsd, 2); t.netoCop = redondear(t.compraCop - t.ventaCop, 2);
+  return t;
+}
+function renderAjustesWMCO(){
+  const c = document.getElementById('wmcoAjustesPanel');
+  if(!c) return;
+  let F = []; try{ F = _wmcoAjustesDelDia(); }catch(e){}
+  if(!F.length){ c.innerHTML = ''; return; }
+  const T = _wmcoAjustesTotales(F);
+  const sg = (v, f) => `<span style="color:${v>0?'var(--buy,#22c55e)':v<0?'var(--sell,#ef4444)':'inherit'};">${v>0?'+':v<0?'−':''}${f(Math.abs(v))}</span>`;
+  const td = 'padding:5px 8px;';
+  const tot = (nom, u, cop, fuerte) => `<tr style="border-top:1px solid var(--border,#232938);${fuerte?'font-weight:700;':''}">
+      <td style="${td}" colspan="6">${nom}</td>
+      <td class="num" style="${td}">${sg(u, fmtUSD)}</td><td class="num" style="${td}">${sg(cop, fmtCOP)}</td><td></td></tr>`;
+  c.innerHTML = `<div class="section-label" style="margin-top:16px;">Ajustes WMCO del día
+      <span class="hint">lo que se cerró al inicio contra lo que quedó · diferencia = final − inicial</span></div>
+    <div class="panel"><div style="overflow:auto;"><table style="width:100%;font-size:12px;border-collapse:collapse;">
+      <thead><tr style="text-align:left;opacity:.7;">
+        <th style="${td}">Cliente</th><th style="${td}">Lado</th>
+        <th class="num" style="${td}">USD cerrado inicial</th><th class="num" style="${td}">Tasa inicial</th>
+        <th class="num" style="${td}">USD final</th><th class="num" style="${td}">Tasa final</th>
+        <th class="num" style="${td}">Diferencia USD</th><th class="num" style="${td}">Diferencia COP</th>
+        <th style="${td}">Por qué cambió</th></tr></thead>
+      <tbody>${F.map(f=>`<tr style="border-top:1px solid var(--border,#232938);">
+        <td style="${td}"><b>${f.cliente}</b></td>
+        <td style="${td}"><span class="side-badge ${f.lado==='Compra'?'buy':'sell'}">${f.lado}</span></td>
+        <td class="num" style="${td}">${fmtUSD(f.usd0)}</td><td class="num" style="${td}">${fmtRate(f.t0)}</td>
+        <td class="num" style="${td}">${fmtUSD(f.usd1)}</td><td class="num" style="${td}">${fmtRate(f.t1)}</td>
+        <td class="num" style="${td}">${sg(f.difUsd, fmtUSD)}</td><td class="num" style="${td}">${sg(f.difCop, fmtCOP)}</td>
+        <td style="${td}opacity:.75;">${f.motivos}${f.hora ? ' · ' + f.hora : ''}</td></tr>`).join('')}
+        ${tot('Total compras', T.compraUsd, T.compraCop)}
+        ${tot('Total ventas', T.ventaUsd, T.ventaCop)}
+        ${tot('Neto (compras − ventas)', T.netoUsd, T.netoCop, true)}
+      </tbody></table></div>
+      <div style="margin-top:8px;"><button class="btn small ghost" onclick="copiarAjustesWMCO(this)">Copiar</button></div></div>`;
+}
+function _wmcoAjustesTexto(){
+  const F = _wmcoAjustesDelDia(); if(!F.length) return '';
+  const T = _wmcoAjustesTotales(F);
+  const s = v => (v>0?'+':v<0?'-':'') + Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const L = ['AJUSTES WMCO DEL DIA'];
+  const n = v => Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  F.forEach(f => L.push(`${f.cliente} ${f.lado}: cerrado inicial USD ${n(f.usd0)} @ ${fmtRate(f.t0)}, cambiado a USD ${n(f.usd1)} @ ${fmtRate(f.t1)}, diferencia USD ${s(f.difUsd)} / COP ${s(f.difCop)}`));
+  L.push(`Total compras: USD ${s(T.compraUsd)} / COP ${s(T.compraCop)}`);
+  L.push(`Total ventas: USD ${s(T.ventaUsd)} / COP ${s(T.ventaCop)}`);
+  L.push(`Neto (compras - ventas): USD ${s(T.netoUsd)} / COP ${s(T.netoCop)}`);
+  return L.join('\n');
+}
+async function copiarAjustesWMCO(btn){
+  try{ await navigator.clipboard.writeText(_wmcoAjustesTexto());
+       if(btn){ const t = btn.textContent; btn.textContent = '✓ Copiado'; setTimeout(()=>{ btn.textContent = t; }, 1400); } }
+  catch(e){ alert('No se pudo copiar: ' + e.message); }
+}
+
 function aplicarCorreccionWMCO(){
   const p = _cruceFXPendiente;
   if(!p){ return; }
@@ -14592,8 +14692,9 @@ function aplicarCorreccionWMCO(){
     const usd = redondear(b.netoCOP / rate, 2);
     const usdAnterior = op.amount;
     op.amount = usd;
+    const _anoto = _wmcoAnotarAjuste(op, usdAnterior, rate, 'cruce');
     renderHistory();
-    actualizarOperacionSupabase(op.id, { amount: usd });
+    actualizarOperacionSupabase(op.id, _anoto ? { amount: usd, params: op.params } : { amount: usd });
     resumenTxt.push(`${b.ladoFX==='SELL'?'VENDE':'COMPRA'} USD: ${fmtUSD(usdAnterior)} → ${fmtUSD(usd)}`);
     registrados.push({
       ...b,
@@ -46242,7 +46343,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-18 20:43 UTC · v459';
+const BUILD_ID = '2026-12-18 21:16 UTC · v460';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
