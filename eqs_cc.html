@@ -8119,6 +8119,15 @@ const PRESUPUESTO_DB = [{"grupo":"ALLIANZ SEGUROS DE VIDA S.A.","trader":"SAR","
 // para que el filtro por cliente reconozca esas líneas. Igual para otros
 // clientes de reporte genérico cuyo nombre en EMSX/Fidessa difiere del grupo.
 const ALIAS_GRUPO = {
+  // CONTRAPARTES DEL BLOTTER RFI (Sergio, 18-dic). El blotter trae el nombre
+  // de Bloomberg y el dashboard lo pintaba como un cliente aparte:
+  // *"ese portafolio es de COLFONDOS"*. Búsqueda exacta, no toca a nadie más.
+  'CO-COLFON CLASS INVE': 'COLFONDOS',
+  'COLFON CI': 'COLFONDOS',
+  'CO-PORVENIR FDO PENS': 'PORVENIR',
+  SKANDIAPEN: 'SKANDIA',              // la AFP: su ficha tiene la llave SKANDIA
+  'CO-FIDUCIARIA DAVIVI': 'FIDUDAVIVIENDA',
+  FIDUDAVIV: 'FIDUDAVIVIENDA',
   // CAXDC es CAXDAC con una letra menos: asi llega el Client/Book desde
   // Fidessa. El 09-nov salio como un cliente aparte, con $2.975,9 MM de
   // volumen propio, y el dashboard lo dejaba "por reportar" para siempre
@@ -46233,7 +46242,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-18 19:57 UTC · v458';
+const BUILD_ID = '2026-12-18 20:43 UTC · v459';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
