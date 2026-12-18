@@ -7666,10 +7666,14 @@ const clientesDB = {
     portafolios: [
       { id:'ACC_COL',  nombre:'BTG PACTUAL ACCIONES COLOMBIA',
         deceval:'692980',  nit:'900126668', dv:'6', orion:'900126668',
-        especialFid:'', iva:true, accounts:['ACC COL','ACCCOL','ACC_COL'] },
+        especialFid:'', iva:true, accounts:['ACC COL','ACCCOL','ACC_COL','ACCIONES COLOMBIA','FIC ACCIONES COLOMBIA'],
+        // Pedazos que identifican al fondo dentro de un texto más largo: la
+        // instrucción de EMSX llega "FIC ACCIONES COLOMBIA NIT900126668-6" (18-dic).
+        contiene:['ACCIONESCOLOMBIA','900126668'] },
       { id:'TEVAICOL', nombre:'BTG PACTUAL FONDO BURSATIL TEVA EQUITY COLOMBIA',
         deceval:'4444529', nit:'902073645', dv:'5', orion:'902073645',
-        especialFid:'', iva:true, accounts:['TEVAICOL','TEVA'] },
+        especialFid:'', iva:true, accounts:['TEVAICOL','TEVA','TEVA EQUITY','TEVA EQUITY COLOMBIA','FONDO BURSATIL TEVA'],
+        contiene:['TEVAEQUITY','FONDOBURSATILTEVA','902073645'] },
     ],
     iva: true,
     fileNombre: 'BTG Pactual AM',
@@ -21162,9 +21166,18 @@ async function guardarCorLineasDeReporte(modulo, claveCli, loteDet, version, lot
   // El reporte al cliente NO se toca: ese sí sale, y los dos no son
   // excluyentes. Lo que no sale es el COR.
   const _falla = [];
-  if(sinPortafolio.length)
-    _falla.push('Sin DECEVAL en el maestro:\n' +
-                [...new Set(sinPortafolio)].map(x=>'      · ' + x).join('\n'));
+  if(sinPortafolio.length){
+    // "(sin portafolio)" no es un problema del maestro: la línea llegó sin
+    // decir a qué portafolio va. Se dice aparte para no mandar a nadie a
+    // buscar un deceval que sí está (Sergio, 18-dic).
+    const _conNom = [...new Set(sinPortafolio)].filter(x => x !== '(sin portafolio)');
+    const _sinNom = sinPortafolio.filter(x => x === '(sin portafolio)').length;
+    if(_conNom.length)
+      _falla.push('Sin DECEVAL en el maestro:\n' + _conNom.map(x=>'      · ' + x).join('\n'));
+    if(_sinNom)
+      _falla.push(_sinNom + ' línea(s) SIN PORTAFOLIO ASIGNADO: no dicen a qué portafolio van.\n' +
+                  '      El maestro puede estar bien; asigna el portafolio en la orden y vuelve a generar.');
+  }
   if(faltan.length)
     _falla.push('Sin CÓDIGO ORIÓN:\n' +
                 [...new Set(faltan)].map(x=>'      · ' + x).join('\n'));
@@ -32758,7 +32771,12 @@ async function generarReporte(){
     // archivo — el error que mas cuesta (Sergio, 19-oct).
     if(!salio) return;
     // BTG AM no reparte: al COR van las mismas líneas del archivo del cliente.
-    const nuevas = await registrarLoteRVLConCOR(cliente, loteOps, version, loteDet, loteDet);
+    // CON EL FONDO YA RESUELTO (18-dic). El COR busca el portafolio por
+    // NOMBRE, y con el fondo asignado a mano (`portBtg`) el folio no trae
+    // nombre: el reporte al cliente salía y el COR frenaba con "(sin
+    // portafolio)". Es el mismo fondo que acaba de ir en el archivo.
+    const _corBtg = loteDet.map(f=>{ const p = portBtgAmDeFolio(f); return p ? { ...f, portNombre: p.nombre } : f; });
+    const nuevas = await registrarLoteRVLConCOR(cliente, loteOps, version, loteDet, _corBtg);
     avisoLoteGenerado(cliente, loteDet, version, nuevas, 'archivo de operaciones');
     renderFidessaTradesPanel();
   } else if(formato === 'andes_fxequity'){
@@ -35206,11 +35224,27 @@ function portBtgAmDeFolio(f){
   const ports = ((typeof getClienteDB === 'function'
     ? getClienteDB('BTG PACTUAL AM') : {}).portafolios) || [];
   const lim = t => String(t||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
-  const cta = lim(f.portafolio || f.account || f.notes);
-  if(!cta) return null;
-  return ports.find(p => (p.accounts||[]).some(a => lim(a) === cta)) ||
-         ports.find(p => lim(p.id) === cta) ||
-         ports.find(p => lim(p.nombre) === cta) || null;
+  // 18-dic: Sergio marcó las órdenes con Notes "ACCIONES COLOMBIA" y EMSX
+  // traía "FIC ACCIONES COLOMBIA NIT900126668-6". Ninguna era `ACC COL`, así
+  // que no resolvía. Ahora se mira también el Notes de la ORDEN en Fidessa
+  // Trades (el folio no siempre lo trae) y se acepta el nombre o el NIT
+  // dentro de un texto más largo. Si un texto nombra a los DOS fondos, no se
+  // adivina: queda sin fondo y se asigna a mano.
+  const _tr = (typeof _fidessaTradesRaw !== 'undefined' && _fidessaTradesRaw && f.parentOrderId)
+    ? (_fidessaTradesRaw[String(f.parentOrderId)] || null) : null;
+  const textos = [f.portafolio, f.account, f.notes, _tr && _tr.notes, _tr && _tr.trailer]
+    .map(lim).filter(Boolean);
+  for(const cta of textos){
+    const p = ports.find(p => (p.accounts||[]).some(a => lim(a) === cta)) ||
+              ports.find(p => lim(p.id) === cta) ||
+              ports.find(p => lim(p.nombre) === cta);
+    if(p) return p;
+  }
+  for(const cta of textos){
+    const c = ports.filter(p => (p.contiene||[]).some(x => cta.includes(lim(x))));
+    if(c.length === 1) return c[0];
+  }
+  return null;
 }
 
 // DEVUELVE true solo si el archivo salio. Quien llama tiene que mirarlo antes
@@ -46343,7 +46377,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-18 21:16 UTC · v460';
+const BUILD_ID = '2026-12-18 21:31 UTC · v461';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
