@@ -6237,6 +6237,7 @@ async function generarExcelCruceMLI(clienteKey, registrados, trader){
     'BNP AGENCY': 'BNP AGENCY',
   };
   const _tarifaCli = tarifaCruce(clienteKey);
+  const _pxCompleto = String(clienteKey||'').toUpperCase() === 'CREDIBOLSA';
   const _k = String(clienteKey||'').toUpperCase().trim();
   const nombreCliente = NOMBRE_FORMAL[_k] ||
     (getClienteDB(clienteKey) && getClienteDB(clienteKey).nombre) || clienteKey;
@@ -6443,7 +6444,15 @@ async function generarExcelCruceMLI(clienteKey, registrados, trader){
       ws.getCell(r,4).value = d.security;
       ws.getCell(r,5).value = isinDeNemo(d.security);
       ws.getCell(r,6).value = d.qty;
-      ws.getCell(r,7).value = redondear(d.precio, 2);
+      // PRECIO x CANTIDAD TIENE QUE DAR EL BRUTO (Juan Antonio, 18-dic).
+      // CREDIBOLSA compró 2.100 BVC en cinco folios: promedio 16.514,4857. El
+      // precio salía redondeado a 16.514,49 y P x Q daba 9 pesos más que el
+      // bruto, que sí es la suma exacta de los folios. Para CREDIBOLSA el
+      // precio va COMPLETO (bruto / cantidad) y se ve a 4 decimales.
+      // MLI, CITI y BNP AGENCY NO cambian: su formato no se toca (Sergio).
+      ws.getCell(r,7).value = _pxCompleto
+        ? ((Number(d.qty) > 0) ? gross / Number(d.qty) : Number(d.precio))
+        : redondear(d.precio, 2);
       ws.getCell(r,8).value = gross;
       ws.getCell(r,9).value = celdaComision;
       ws.getCell(r,10).value = celdaTax;
@@ -6456,6 +6465,7 @@ async function generarExcelCruceMLI(clienteKey, registrados, trader){
     [1,2].forEach(function(c){ ws.getCell(rr,c).numFmt = 'yyyy-mm-dd'; });
     ws.getCell(rr,6).numFmt = '#,##0';
     [7,8,9,11].forEach(function(c){ ws.getCell(rr,c).numFmt = '#,##0.00'; });
+    if(_pxCompleto) ws.getCell(rr,7).numFmt = '#,##0.0000';
     // TAX RATE lleva formato de numero SOLO cuando trae un numero. Para MLI,
     // CITI y BNP sigue siendo el texto 'ALL IN' y un numFmt ahi no haria nada
     // util; ponerselo igual seria dejar una celda que parece numerica y no lo es.
@@ -46223,7 +46233,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-18 15:09 UTC · v457';
+const BUILD_ID = '2026-12-18 19:57 UTC · v458';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
