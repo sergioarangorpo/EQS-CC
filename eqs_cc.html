@@ -43965,13 +43965,20 @@ function rshB100Todas(si){
   }
   rshPintar();
 }
+const RSH_B100_TODAS = 'Todas';
 const RSH_B100_COLORES = ['#60a5fa','#f59e0b','#22c55e','#ef4444','#a855f7','#14b8a6','#f472b6','#eab308','#94a3b8'];
 function rshB100Sector(v){ _rshB100.sector = v || null; rshPintar(); }
 
 function _rshBase100Series(D, sector, todas){
   const tk = i => _rshTickerPelado(D.series[i].ticker);
   const sec = D.sectorDe || {};
-  const del = D.isins.filter(i => sec[tk(i)] === sector);
+  // "Todas" (Sergio, 18-dic): *"quiero ver base 100 las 2 suras, las 2 cibest,
+  // icolcap al mismo tiempo"*. Mezcla sectores: entran todas las que tienen
+  // sector, ordenadas por sector y nombre, y ICOLCAP es una línea más.
+  const esTodas = sector === RSH_B100_TODAS;
+  const del = esTodas
+    ? D.isins.filter(i => sec[tk(i)]).sort((a,b)=> String(sec[tk(a)]).localeCompare(sec[tk(b)]) || tk(a).localeCompare(tk(b)))
+    : D.isins.filter(i => sec[tk(i)] === sector);
   const base = i => {
     const s = D.series[i]; if(!s.fechas.length) return null;
     const b = s.cierres[0]; if(!(b > 0)) return null;
@@ -43988,7 +43995,7 @@ function _rshBase100Series(D, sector, todas){
     return v.length ? v.reduce((a,b)=>a+b,0) / v.length : null;
   });
   let ref = null;
-  if(sector !== 'ETF'){
+  if(sector !== 'ETF' && !esTodas){
     const iRef = D.isins.find(i => tk(i) === 'ICOLCAP');
     if(iRef && !off.has('ICOLCAP (ref.)')) ref = base(iRef);
   }
@@ -44001,12 +44008,23 @@ function _rshBase100Html(D){
   if(!sec) return '';
   const sectores = [...new Set(Object.values(sec))].sort((a,b)=>a.localeCompare(b));
   if(!sectores.length) return '';
+  sectores.push(RSH_B100_TODAS);
   if(!_rshB100.sector || !sectores.includes(_rshB100.sector)) _rshB100.sector = sectores[0];
-  const S = _rshBase100Series(D, _rshB100.sector);
+  const esTodas = _rshB100.sector === RSH_B100_TODAS;
   const TODAS = _rshBase100Series(D, _rshB100.sector, true);
   const off = _rshB100Off(_rshB100.sector);
+  // En "Todas" se arranca con NINGUNA marcada: 24 líneas juntas no se leen.
+  if(esTodas && !_rshB100.todasLista){ TODAS.lineas.forEach(l=>off.add(l.tk)); _rshB100.todasLista = true; }
+  const S = _rshBase100Series(D, _rshB100.sector);
   const colorDe = {};
-  TODAS.lineas.forEach((l,k)=>{ colorDe[l.tk] = RSH_B100_COLORES[k % RSH_B100_COLORES.length]; });
+  if(esTodas){
+    // Son más especies que colores: el color se reparte entre las MARCADAS,
+    // así no se repite mientras no pasen de 9.
+    TODAS.lineas.forEach(l=>{ colorDe[l.tk] = '#64748b'; });
+    S.lineas.forEach((l,k)=>{ colorDe[l.tk] = RSH_B100_COLORES[k % RSH_B100_COLORES.length]; });
+  } else {
+    TODAS.lineas.forEach((l,k)=>{ colorDe[l.tk] = RSH_B100_COLORES[k % RSH_B100_COLORES.length]; });
+  }
   const chip = (tk, color) => {
     const on = !off.has(tk);
     return `<span onclick="rshB100Toggle('${esc(tk)}')" style="cursor:pointer;user-select:none;display:inline-flex;
@@ -44034,7 +44052,7 @@ function _rshBase100Html(D){
       <button class="btn small" onclick="descargarB100Imagen()">Descargar PNG</button>
     </div>` + chips;
   if(!TODAS.lineas.length) return h + `<div class="field-note">Ninguna especie de ${esc(_rshB100.sector)} tiene precio en el rango.</div></div>`;
-  if(!S.lineas.length && !S.ref) return h + `<div class="field-note">Marca al menos una especie.</div></div>`;
+  if(!S.lineas.length && !S.ref) return h + `<div class="field-note">${esTodas ? 'Marca las especies que quieras comparar: salen juntas, sin importar el sector.' : 'Marca al menos una especie.'}</div></div>`;
   // --- SVG ---
   const W = 900, H = 300, L = 44, R = 70, T = 10, B = 24;
   const todas = S.fechas, n = todas.length;
@@ -46205,7 +46223,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-17 17:32 UTC · v456';
+const BUILD_ID = '2026-12-18 15:09 UTC · v457';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
