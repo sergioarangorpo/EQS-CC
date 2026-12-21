@@ -20486,6 +20486,18 @@ function folioCOR(tcn, especie, fechaISO){
   return f + seg + String(tcn).padStart(6,'0');
 }
 
+// QUIÉN APARECE EN LA BARRA DEL COR (Sergio, 21-dic)
+// *"Saca a MLI de reporte RVL como pendiente de COR, es extranjero, yo no
+//  complemento eso, ni Migue, es automático a su ómnibus."*
+// El dashboard y el listado ya lo sabían; la barra de fichas no: mostraba a
+// todo cliente reportado, llevara COR o no. Ahora usa la misma regla: los
+// extranjeros de cuenta ómnibus no salen (MLI, CITI, BNP, HSBC…), salvo los
+// que sí complementan (ANDES y BTG CAYMAN).
+function _clienteSaleEnBarraCOR(c){
+  if(/^MLI$/i.test(String(c||'').trim()) || /MERRILL\s*LYNCH/i.test(String(c||''))) return false;
+  return typeof clienteLlevaCOR !== 'function' || clienteLlevaCOR(c);
+}
+
 // `mercado` acota la acción a las casillas de ese módulo: cada barra maneja
 // solo lo suyo (Sergio, 03-sep).
 function seleccionarCOR(modo, mercado){
@@ -20496,7 +20508,8 @@ function seleccionarCOR(modo, mercado){
           .filter(o=>!o.fecha || String(o.fecha).slice(0,10) === _hoyISO())
           .map(o=>o.cliente || o.grupo || '').filter(Boolean))]
       : [...new Set((_reportesGenerados||[])
-          .filter(r=>r.modulo === mkt).map(r=>r.cliente))];
+          .filter(r=>r.modulo === mkt).map(r=>r.cliente))]
+          .filter(c => mkt !== 'RVL' || _clienteSaleEnBarraCOR(c));
     _selCOR[mkt].clear();
     if(modo === 'todos') clientes.forEach(c=>_selCOR[mkt].add(c));
     else if(modo === 'pendientes'){
@@ -20526,7 +20539,8 @@ function renderFichasCOR(){
           .filter(o=>!o.fecha || String(o.fecha).slice(0,10) === _hoyISO())
           .map(o=>o.cliente || o.grupo || '').filter(Boolean))].sort()
       : [...new Set((_reportesGenerados||[]).concat(lineasReporteRFI())
-          .filter(r=>r.modulo === mkt).map(r=>r.cliente))].sort();
+          .filter(r=>r.modulo === mkt).map(r=>r.cliente))]
+          .filter(c => mkt !== 'RVL' || _clienteSaleEnBarraCOR(c)).sort();
     if(!clientes.length){
       cont.innerHTML = `<span class="field-note" style="font-size:11px;">${
         mkt === 'FX' ? 'Sin operaciones de FX hoy.' : `Sin reportes de ${mkt} todavía.`}</span>`;
@@ -44851,6 +44865,34 @@ function _presuTH(col, texto, alin){
 // ---------------------------------------------------------------------
 // El corte: qué grupos entran y qué filas de ejecución se suman.
 // ---------------------------------------------------------------------
+// =====================================================================
+// A QUIÉN LE CUENTA: AL QUE HIZO LA OPERACIÓN (Sergio, 21-dic)
+// ---------------------------------------------------------------------
+// *"Necesito que mire la realidad, a quién le quedó la comisión. De quién
+//  es el cliente no importa: pagan con de quién fue la operación. Andes en
+//  FX es de JAJ, en acciones es de SAR."*
+//
+// El filtro de trader repartía por el DUEÑO del grupo (maestro) y la tabla
+// día a día por el trader de la FILA de la planilla. En el 2S-2026 eran
+// $117,7 M de diferencia: SAR salía 140,8% arriba y 136,8% abajo.
+// Ahora los dos miran la fila.
+//
+// EL PRESUPUESTO sigue siendo del dueño del grupo, con una excepción que
+// Sergio definió: el de ANDES (LARRAIN VIAL PP) va 50/50, porque las
+// acciones son de SAR y el FX de JAJ. Los cruces de vacaciones de 2026 se
+// dejan como quedaron en la planilla.
+// =====================================================================
+const PRESU_REPARTO_TRADER = { 'LARRAIN VIAL PP': { SAR:0.5, JAJ:0.5 } };
+const _presuUp = t => String(t||'').toUpperCase().trim();
+// { trader: parte } del presupuesto de un grupo. Lo normal: todo al dueño.
+function _presuPartes(g){
+  if(!g) return {};
+  if(g._parteDe) return { [g._parteDe]: 1 };       // copia ya repartida
+  const r = PRESU_REPARTO_TRADER[_presuUp(g.grupo)];
+  if(r) return r;
+  return { [_presuUp(g.trader) || '—']: 1 };
+}
+
 function _presuCorte(){
   const anio = Number(_presuVal('presuAnio')) || new Date().getFullYear();
   // El período puede ser el año, un semestre o un mes. `mes` sigue siendo el
@@ -44861,21 +44903,30 @@ function _presuCorte(){
   const fT = _presuVal('presuTrader'), fC = _presuVal('presuCategoria');
   const fM = _presuVal('presuMercado'), fG = _presuVal('presuGrupo');
 
-  // Los grupos del presupuesto que pasan el filtro. El trader y la categoría
-  // salen del MAESTRO, no de la fila de ejecución: el dueño manda.
-  const grupos = (_maestroGrupos||[]).filter(g=>
-    (!fT || g.trader === fT) && (!fC || g.categoria === fC) && (!fG || g.grupo === fG));
-  const nombres = new Set(grupos.map(g=>g.grupo));
-
-  const filas = (_ejecMensual||[]).filter(r=>
-    Number(r.anio) === anio &&
-    (Number(r.mes) >= rango.desde && Number(r.mes) <= rango.hasta) &&
-    (!fM || r.mercado === fM) &&
-    nombres.has(r.grupo));
+  // Los grupos del presupuesto que pasan el filtro. La CATEGORÍA sale del
+  // maestro. El TRADER, de la fila de la planilla: cuenta quien operó.
+  const base = (_maestroGrupos||[]).filter(g=>
+    (!fC || g.categoria === fC) && (!fG || g.grupo === fG));
+  const nombres = new Set(base.map(g=>g.grupo));
+  const deTrader = r => !fT || _presuUp(r.trader) === fT;
 
   // Todo el año del corte, sin el filtro de mes: para la curva mensual.
   const delAnio = (_ejecMensual||[]).filter(r=>
-    Number(r.anio) === anio && (!fM || r.mercado === fM) && nombres.has(r.grupo));
+    Number(r.anio) === anio && (!fM || r.mercado === fM) && nombres.has(r.grupo) && deTrader(r));
+
+  const filas = delAnio.filter(r=>
+    Number(r.mes) >= rango.desde && Number(r.mes) <= rango.hasta);
+
+  // Sin filtro de trader, los grupos son los del maestro, tal cual. Con
+  // filtro: los que tienen presupuesto a nombre de ese trader (su parte) y
+  // los que él operó en el año aunque no sean suyos (presupuesto 0).
+  const conFilas = new Set(delAnio.map(r=>r.grupo));
+  const grupos = !fT ? base : base.map(g=>{
+    const parte = Number(_presuPartes(g)[fT]) || 0;
+    if(!parte && !conFilas.has(g.grupo)) return null;
+    return { ...g, presupuesto: (Number(g.presupuesto)||0) * parte,
+             _parteDe: fT, _dueno: g.trader, trader: fT };
+  }).filter(Boolean);
 
   // La mesa completa, sin ningún filtro salvo el año: es contra lo que se
   // mide la participación.
@@ -45262,7 +45313,10 @@ function _presuTDDatos(anio){
   const up = t => String(t || '').toUpperCase().trim() || '—';
   const presuAnual = {};
   (_maestroGrupos||[]).forEach(g=>{
-    const t = up(g.trader); presuAnual[t] = (presuAnual[t]||0) + (Number(g.presupuesto)||0); });
+    // El presupuesto de un grupo puede ir repartido entre traders (ANDES 50/50).
+    const partes = _presuPartes(g);
+    Object.keys(partes).forEach(t=>{
+      presuAnual[t] = (presuAnual[t]||0) + (Number(g.presupuesto)||0) * (Number(partes[t])||0); }); });
   const porDia = {}, enDatos = new Set();
   (_ejecDiaria||[]).forEach(r=>{
     const dia = String(r.dia||'').slice(0,10);
@@ -45445,14 +45499,18 @@ function renderPresupuesto(){
     arr.forEach(r=>{ const key = r[k] || '—'; m[key] = (m[key]||0) + (Number(r[v])||0); });
     return m;
   };
-  // Trader y categoría salen del MAESTRO (el dueño manda), no de la fila.
+  // La categoría sale del MAESTRO. El trader, de la FILA: cuenta quien
+  // hizo la operación, no de quién es el cliente (Sergio, 21-dic).
   const porGrupo = sum(c.filas, 'grupo', 'comision');
   const infoGrupo = {}; (_maestroGrupos||[]).forEach(g=>{ infoGrupo[g.grupo] = g; });
   const porTrader = {}, porCategoria = {};
   Object.keys(porGrupo).forEach(g=>{
     const i = infoGrupo[g] || {};
-    porTrader[i.trader||'—'] = (porTrader[i.trader||'—']||0) + porGrupo[g];
     porCategoria[i.categoria||'—'] = (porCategoria[i.categoria||'—']||0) + porGrupo[g];
+  });
+  c.filas.forEach(r=>{
+    const t = _presuUp(r.trader) || '—';
+    porTrader[t] = (porTrader[t]||0) + (Number(r.comision)||0);
   });
   const porMercado = sum(c.filas, 'mercado', 'comision');
 
@@ -45462,8 +45520,10 @@ function renderPresupuesto(){
   const presuTrader = {}, presuCategoria = {};
   c.grupos.forEach(g=>{
     const p = (Number(g.presupuesto)||0) * c.factorACorte;
-    const t = g.trader || '—', k = g.categoria || '—';
-    presuTrader[t]    = (presuTrader[t]||0) + p;
+    const k = g.categoria || '—';
+    const partes = _presuPartes(g);
+    Object.keys(partes).forEach(t=>{
+      presuTrader[t] = (presuTrader[t]||0) + p * (Number(partes[t])||0); });
     presuCategoria[k] = (presuCategoria[k]||0) + p;
   });
   // Un grupo con presupuesto y sin producción tiene que salir en CERO, no
@@ -46481,7 +46541,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-21 20:33 UTC · v463';
+const BUILD_ID = '2026-12-21 22:02 UTC · v464';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
