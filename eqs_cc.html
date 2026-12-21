@@ -9347,6 +9347,25 @@ function _deducirNemo(raw, fuente){
   return v;
 }
 
+// ¿Este símbolo viene de RVI y NO de la bolsa local? Lo es si está en el
+// blotter o el histórico de RVI de hoy, o en la base como especie RVI, y no
+// aparece ni en los folios de Fidessa ni en las órdenes locales de EMSX. Si
+// aparece en lo local, manda lo local: el aviso sale.
+function _nemoEsSoloDeRVI(n){
+  n = String(n||'').toUpperCase().trim();
+  if(!n) return false;
+  const sym = x => String(x||'').toUpperCase().replace(/\s+([A-Z]{2}\s+)?EQUITY$/, '').replace(/\.[A-Z]{2,4}$/, '').trim();
+  let local = false, rvi = false;
+  try{ local = (typeof foliosFidessa !== 'undefined' && (foliosFidessa||[]).some(f => sym(f.especie) === n)) ||
+               (typeof _emsxCBCache !== 'undefined' && (_emsxCBCache||[]).some(r => sym(r.ticker) === n)); }catch(e){}
+  if(local) return false;
+  try{ rvi = (typeof emsxData !== 'undefined' && (emsxData||[]).some(e => sym(e.especie || e.symbol || e.ticker) === n)) ||
+             (typeof historial !== 'undefined' && (historial||[]).some(h => sym(h.symbol) === n)) ||
+             (typeof _maestroEspecies !== 'undefined' && (_maestroEspecies||[]).some(e =>
+                String(e.especie||'').toUpperCase().trim() === n && /^RVI/i.test(String(e.mercado||'')))); }catch(e){}
+  return rvi;
+}
+
 function nemoCanonico(raw, fuente){
   if(!raw) return '';
   const key = String(raw).trim().toUpperCase();
@@ -17276,6 +17295,12 @@ function procesarFidessa(){
                      || (typeof _maestroEspecies !== 'undefined' && (_maestroEspecies||[])
                           .some(e => String(e.especie||'').toUpperCase().trim() === n && e.isin));
       if(tieneIsin) delete _NEMOS_NUEVOS[n];
+      // UN ETF DE RVI NO ES UN NEMO LOCAL QUE FALTE (Sergio, 21-dic).
+      // El aviso decía "QQQM, XLE, IAU sin ISIN — se usan como QQQM CB Equity".
+      // Eran las órdenes de RVI del día: al comparar líneas de RVI el símbolo
+      // pasa por `nemoCanonico` y queda anotado como "nemo nuevo". Solo se
+      // calla el AVISO; la traducción de nemos no se toca.
+      else if(_nemoEsSoloDeRVI(n)) delete _NEMOS_NUEVOS[n];
     });
   }
   if(typeof _NEMOS_NUEVOS !== 'undefined' && Object.keys(_NEMOS_NUEVOS).length){
@@ -46377,7 +46402,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-18 21:31 UTC · v461';
+const BUILD_ID = '2026-12-21 17:41 UTC · v462';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
