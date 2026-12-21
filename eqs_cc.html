@@ -3220,7 +3220,7 @@
       <div class="card" style="padding:12px 14px;margin-bottom:14px;">
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
           <div><label class="field-note">Año</label>
-            <select id="presuAnio" onchange="renderPresupuesto()" style="min-width:96px;"></select></div>
+            <select id="presuAnio" onchange="poblarFiltrosPresupuesto();renderPresupuesto()" style="min-width:96px;"></select></div>
           <!-- Un solo control de período. Dos (mes + semestre) se pueden
                contradecir —"marzo" y "2S" al tiempo no quieren decir nada— y
                el id se deja en `presuMes` para no romper nada que lo lea. -->
@@ -25232,12 +25232,85 @@ async function agregarGrupoNuevo(){
   }catch(e){ alert('No se pudo crear: ' + e.message); }
 }
 
+// =====================================================================
+// EL PRESUPUESTO POR AÑO Y LAS REGLAS DE 2027 (Sergio, 21-dic)
+// ---------------------------------------------------------------------
+// `maestro_grupos` guarda UNA fila por grupo: cargar el presupuesto de 2027
+// encima borraba el de 2026. El presupuesto vive ahora en
+// `presupuesto_grupos` (anio, grupo, trader, categoria, presupuesto). El
+// maestro sigue mandando en dueño, categoría y alias para TODO lo demás
+// (COR, reportes, planilla): aquí no se toca.
+//
+// 2026 queda congelado con sus reglas (cuenta quien operó, Andes 50/50).
+// Desde 2027:
+//   · "cualquier operación del dueño del grupo le cae en sus comisiones",
+//     aunque esté de vacaciones: manda el DUEÑO, no quien la operó.
+//   · "FX es 100% de Juan Antonio".
+//   · ANDES va en dos grupos, solo para presupuesto: acciones en
+//     LARRAIN VIAL PP (SAR) y FX en ANDES INVESTMENT GROUP (JAJ).
+//   · SKANDIA obligatorios, cesantías y alternativos son de JAJ
+//     ("hace parte del mundo obligatorio"); el resto de Skandia, de SAR.
+//   · SEGUROS BOLIVAR pasa a SAR.
+// =====================================================================
+const PRESU_ANIO_DUENO = 2027;
+const GRUPO_ANDES_FX = 'ANDES INVESTMENT GROUP';
+const GRUPO_SKANDIA_OBLIG = 'SKANDIA FPO Y ALTERNATIVOS';
+const _RX_SKANDIA_OBLIG = /(OBLIGATORIAS?|\bFPO\b|ALTERNATIVO|CESANTIAS?)/i;
+// Respaldo por si la tabla no se puede leer: los cambios de dueño de 2027.
+const DUENOS_2027_RESPALDO = { 'SEGUROS BOLIVAR':'SAR' };
+let _presuAnual = {};            // { 2026:[filas], 2027:[filas] }
+
+async function cargarPresupuestoGrupos(){
+  try{
+    const filas = await supaFetch('presupuesto_grupos', 'order=anio.asc,grupo.asc&limit=2000') || [];
+    const m = {};
+    filas.forEach(f=>{ const a = Number(f.anio); (m[a] || (m[a] = [])).push(f); });
+    _presuAnual = m;
+  }catch(e){ console.warn('presupuesto_grupos:', e.message); }
+}
+
+// Los grupos con los que se mide un año. Hasta 2026, el maestro de siempre.
+function _presuGrupos(anio){
+  anio = Number(anio);
+  if(anio >= PRESU_ANIO_DUENO){
+    const f = _presuAnual[anio];
+    if(f && f.length) return f;
+  }
+  return _maestroGrupos || [];
+}
+
+function _anioDeFecha(f){
+  if(f instanceof Date) return isNaN(f) ? 0 : f.getFullYear();
+  const t = String(f||'');
+  let m = t.match(/^(\d{4})-\d{2}-\d{2}/); if(m) return Number(m[1]);
+  m = t.match(/^\d{1,2}[\/-]\d{1,2}[\/-](\d{4})/); if(m) return Number(m[1]);
+  return 0;
+}
+
+// EL TRADER QUE VA EN LA FILA DE LA PLANILLA COP.
+// Hasta 2026 no cambia NADA: el FX lleva el de su operación y lo demás el
+// dueño del maestro. Desde la fecha de operación 2027 aplican las reglas
+// de arriba. Solo toca la columna Trader de la planilla.
+function traderPlanillaDe(g, o){
+  o = o || {};
+  const anio = _anioDeFecha(o.liquidacion) || new Date().getFullYear();
+  const deAntes = o.mercado === 'FX' ? (o.trader || traderFXPlanilla()) : (g && g.trader);
+  if(anio < PRESU_ANIO_DUENO) return deAntes;
+  if(o.mercado === 'FX') return 'JAJ';
+  const grupo = String(g && g.grupo || '').toUpperCase().trim();
+  if(grupo === 'SKANDIA') return _RX_SKANDIA_OBLIG.test(String(o.fondo||'')) ? 'JAJ' : 'SAR';
+  const fila = (_presuAnual[anio] || []).find(x => String(x.grupo||'').toUpperCase().trim() === grupo);
+  if(fila && fila.trader) return fila.trader;
+  return DUENOS_2027_RESPALDO[grupo] || (g && g.trader);
+}
+
 async function cargarMaestroGrupos(){
   try{
     _maestroGrupos = await supaFetch('maestro_grupos', 'order=grupo.asc&limit=500') || [];
     if(_maestroGrupos.length) console.log(`Planilla: ${_maestroGrupos.length} grupos cargados`);
     if(typeof renderMaestroGrupos === 'function') renderMaestroGrupos();
   }catch(e){ console.warn('maestro_grupos:', e.message); _maestroGrupos = []; }
+  await cargarPresupuestoGrupos();
   try{
     const ps = await supaFetch('maestro_portafolio_grupo', 'order=deceval.asc&limit=3000') || [];
     _portGrupo = {}; _portGrupoPorFondo = {}; _portGrupoPorNombre = {};
@@ -25637,7 +25710,7 @@ function filasPlanillaCOP(){
       // selector, que por defecto es JAJ.
       // El selector ya no filtra aquí: ahora ESCRIBE en las operaciones, que
       // es lo que lo vuelve un solo número en vez de dos (Sergio, 16-oct).
-      trader: o.mercado === 'FX' ? (o.trader || traderFXPlanilla()) : g.trader,
+      trader: traderPlanillaDe(g, o),
       mercado: o.mercado, categoria: g.categoria,
       liquidacion: o.liquidacion, cumplimiento: o.cumplimiento,
     });
@@ -25853,7 +25926,7 @@ function filasPlanillaCOP(){
       // precio y bruto en CERO: no es una operacion de cliente, es un P&G.
       precio: 0, bruto: 0,
       comision: comCOP, comisionPct: 0, iva: 0, giro: 0,
-      trader: g.trader,
+      trader: traderPlanillaDe(g, { mercado: e.tipoInstr || 'ETF', liquidacion: e.tradeDate, fondo: '' }),
       mercado: e.tipoInstr || 'ETF',
       categoria: g.categoria,
       liquidacion: e.tradeDate, cumplimiento: e.settleDate,
@@ -25878,7 +25951,8 @@ function filasPlanillaCOP(){
       nemo: e.nemo || '', cantidad: Number(e.cantidad) || 0,
       precio: 0, bruto: 0,
       comision: Number(e.pyg) || 0, comisionPct: 0, iva: 0, giro: 0,
-      trader: g.trader, mercado: 'ACCIONES', categoria: g.categoria,
+      trader: traderPlanillaDe(g, { mercado:'ACCIONES', liquidacion: parseFechaLocal(hoy), fondo:'' }),
+      mercado: 'ACCIONES', categoria: g.categoria,
       liquidacion: parseFechaLocal(hoy), cumplimiento: sumarDiasHabiles(parseFechaLocal(hoy), 2, 'CO'),
       generadoPor: '',
     });
@@ -44637,6 +44711,14 @@ function _presuCanonizar(filas){
   (filas||[]).forEach(r=>{
     const k = String(r.grupo==null?'':r.grupo).trim().toUpperCase();
     if(m[k] && m[k] !== r.grupo) r.grupo = m[k];
+    // Desde 2027, ANDES y SKANDIA van en dos grupos cada uno. La vista no
+    // trae el portafolio, pero la planilla ya marca al dueño en la fila:
+    // el FX de Andes es un grupo y lo de Skandia marcado a JAJ es el otro.
+    if(Number(r.anio) >= PRESU_ANIO_DUENO){
+      const G = String(r.grupo||'').toUpperCase().trim();
+      if(G === 'LARRAIN VIAL PP' && r.mercado === 'FX') r.grupo = GRUPO_ANDES_FX;
+      else if(G === 'SKANDIA' && String(r.trader||'').toUpperCase().trim() === 'JAJ') r.grupo = GRUPO_SKANDIA_OBLIG;
+    }
   });
   return filas;
 }
@@ -44648,6 +44730,7 @@ async function cargarPresupuesto(forzar){
   _presuPintarCorte('cargando');
   try{
     if(!_maestroGrupos.length && typeof cargarMaestroGrupos === 'function') await cargarMaestroGrupos();
+    else if(forzar || !Object.keys(_presuAnual).length) await cargarPresupuestoGrupos();
     // La curva vive en la tabla desde el 28-oct. Falla suave: si no se puede
     // leer se sigue con la semilla del HTML y el panel lo dice.
     await cargarPresupuestoCurva();
@@ -44675,7 +44758,10 @@ function _presuVal(id){ const el = document.getElementById(id); return el ? el.v
 
 function poblarFiltrosPresupuesto(){
   const hoy = new Date();
-  const anios = [...new Set(_ejecMensual.map(r=>Number(r.anio)))].sort((a,b)=>b-a);
+  // Un año con presupuesto cargado se puede elegir aunque todavía no tenga
+  // producción: así 2027 está desde el primer día.
+  const anios = [...new Set(_ejecMensual.map(r=>Number(r.anio))
+      .concat(Object.keys(_presuAnual).map(Number)))].filter(Boolean).sort((a,b)=>b-a);
   if(!anios.length) anios.push(hoy.getFullYear());
   const llenar = (id, opciones, etiquetaTodos)=>{
     const el = document.getElementById(id);
@@ -44686,6 +44772,14 @@ function poblarFiltrosPresupuesto(){
     if(antes && [...el.options].some(o=>o.value === antes)) el.value = antes;
   };
   llenar('presuAnio', anios.map(a=>({v:a, t:a})), '');
+  // La primera vez se abre en el año en curso, no en el más nuevo de la lista.
+  const _selAnio = document.getElementById('presuAnio');
+  if(_selAnio && !_selAnio.dataset.puesto){
+    _selAnio.dataset.puesto = '1';
+    const act = String(hoy.getFullYear());
+    if([..._selAnio.options].some(o=>o.value === act)) _selAnio.value = act;
+  }
+  const _gruposAnio = _presuGrupos(Number(_presuVal('presuAnio')) || hoy.getFullYear());
   // El selector de período: año, semestre o mes suelto. Los dos semestres van
   // de primeros porque son el corte que importa — contra el semestre es que se
   // paga la remuneración (Sergio, 29-oct).
@@ -44693,13 +44787,13 @@ function poblarFiltrosPresupuesto(){
     [{v:'S1', t:'1S · ene–jun'}, {v:'S2', t:'2S · jul–dic'}]
       .concat(MESES_CORTOS.map((m,i)=>({v:i+1, t:m}))),
     'Todo el año');
-  llenar('presuTrader', [...new Set(_maestroGrupos.map(g=>g.trader).filter(Boolean))].sort()
+  llenar('presuTrader', [...new Set(_gruposAnio.map(g=>g.trader).filter(Boolean))].sort()
           .map(t=>({v:t, t})), 'Todos');
-  llenar('presuCategoria', [...new Set(_maestroGrupos.map(g=>g.categoria).filter(Boolean))].sort()
+  llenar('presuCategoria', [...new Set(_gruposAnio.map(g=>g.categoria).filter(Boolean))].sort()
           .map(c=>({v:c, t:c})), 'Todas');
   llenar('presuMercado', [...new Set(_ejecMensual.map(r=>r.mercado).filter(Boolean))].sort()
           .map(m=>({v:m, t:m})), 'Todos');
-  llenar('presuGrupo', [...new Set(_maestroGrupos.map(g=>g.grupo).filter(Boolean))].sort()
+  llenar('presuGrupo', [...new Set(_gruposAnio.map(g=>g.grupo).filter(Boolean))].sort()
           .map(g=>({v:g, t:g})), 'Todos');
 }
 
@@ -44888,7 +44982,8 @@ const _presuUp = t => String(t||'').toUpperCase().trim();
 function _presuPartes(g){
   if(!g) return {};
   if(g._parteDe) return { [g._parteDe]: 1 };       // copia ya repartida
-  const r = PRESU_REPARTO_TRADER[_presuUp(g.grupo)];
+  // El 50/50 de Andes es solo de 2026: en 2027 ya son dos grupos.
+  const r = Number(g.anio) >= PRESU_ANIO_DUENO ? null : PRESU_REPARTO_TRADER[_presuUp(g.grupo)];
   if(r) return r;
   return { [_presuUp(g.trader) || '—']: 1 };
 }
@@ -44905,10 +45000,14 @@ function _presuCorte(){
 
   // Los grupos del presupuesto que pasan el filtro. La CATEGORÍA sale del
   // maestro. El TRADER, de la fila de la planilla: cuenta quien operó.
-  const base = (_maestroGrupos||[]).filter(g=>
-    (!fC || g.categoria === fC) && (!fG || g.grupo === fG));
+  // Desde 2027 manda el DUEÑO del grupo; hasta 2026, quien operó.
+  const porDueno = anio >= PRESU_ANIO_DUENO;
+  const delAnioG = _presuGrupos(anio);
+  const base = delAnioG.filter(g=>
+    (!fC || g.categoria === fC) && (!fG || g.grupo === fG) &&
+    (!porDueno || !fT || _presuUp(g.trader) === fT));
   const nombres = new Set(base.map(g=>g.grupo));
-  const deTrader = r => !fT || _presuUp(r.trader) === fT;
+  const deTrader = r => porDueno || !fT || _presuUp(r.trader) === fT;
 
   // Todo el año del corte, sin el filtro de mes: para la curva mensual.
   const delAnio = (_ejecMensual||[]).filter(r=>
@@ -44921,7 +45020,7 @@ function _presuCorte(){
   // filtro: los que tienen presupuesto a nombre de ese trader (su parte) y
   // los que él operó en el año aunque no sean suyos (presupuesto 0).
   const conFilas = new Set(delAnio.map(r=>r.grupo));
-  const grupos = !fT ? base : base.map(g=>{
+  const grupos = (!fT || porDueno) ? base : base.map(g=>{
     const parte = Number(_presuPartes(g)[fT]) || 0;
     if(!parte && !conFilas.has(g.grupo)) return null;
     return { ...g, presupuesto: (Number(g.presupuesto)||0) * parte,
@@ -44933,7 +45032,7 @@ function _presuCorte(){
   const mesa = (_ejecMensual||[]).filter(r=>Number(r.anio) === anio);
 
   const presuAnual = grupos.reduce((a,g)=>a + (Number(g.presupuesto)||0), 0);
-  const presuMesaAnual = (_maestroGrupos||[]).reduce((a,g)=>a + (Number(g.presupuesto)||0), 0);
+  const presuMesaAnual = delAnioG.reduce((a,g)=>a + (Number(g.presupuesto)||0), 0);
 
   // El presupuesto se mueve con los filtros. Trader, categoría y grupo filtran
   // `grupos`, así que el presupuesto los sigue solo. El PERÍODO lo hace `f`.
@@ -44955,7 +45054,7 @@ function _presuCorte(){
 
   const sum = (arr, c) => arr.reduce((a,r)=>a + (Number(r[c])||0), 0);
   return {
-    anio, mes, fT, fC, fM, fG, grupos, filas, delAnio, mesa,
+    anio, mes, fT, fC, fM, fG, grupos, filas, delAnio, mesa, porDueno, gruposAnio: delAnioG,
     // El período, para que la pantalla no tenga que deducirlo del mes.
     // `esAnio` es lo que antes se preguntaba como `!c.mes`, y `etiqueta` es
     // lo que antes era `nombrePeriodo`.
@@ -45312,7 +45411,7 @@ function _presuTDDatos(anio){
   anio = Number(anio);
   const up = t => String(t || '').toUpperCase().trim() || '—';
   const presuAnual = {};
-  (_maestroGrupos||[]).forEach(g=>{
+  _presuGrupos(anio).forEach(g=>{
     // El presupuesto de un grupo puede ir repartido entre traders (ANDES 50/50).
     const partes = _presuPartes(g);
     Object.keys(partes).forEach(t=>{
@@ -45502,14 +45601,15 @@ function renderPresupuesto(){
   // La categoría sale del MAESTRO. El trader, de la FILA: cuenta quien
   // hizo la operación, no de quién es el cliente (Sergio, 21-dic).
   const porGrupo = sum(c.filas, 'grupo', 'comision');
-  const infoGrupo = {}; (_maestroGrupos||[]).forEach(g=>{ infoGrupo[g.grupo] = g; });
+  const infoGrupo = {}; (c.gruposAnio||_maestroGrupos||[]).forEach(g=>{ infoGrupo[g.grupo] = g; });
   const porTrader = {}, porCategoria = {};
   Object.keys(porGrupo).forEach(g=>{
     const i = infoGrupo[g] || {};
     porCategoria[i.categoria||'—'] = (porCategoria[i.categoria||'—']||0) + porGrupo[g];
   });
   c.filas.forEach(r=>{
-    const t = _presuUp(r.trader) || '—';
+    // 2027 en adelante: al dueño del grupo. Hasta 2026: a quien operó.
+    const t = (c.porDueno ? _presuUp((infoGrupo[r.grupo]||{}).trader) : _presuUp(r.trader)) || '—';
     porTrader[t] = (porTrader[t]||0) + (Number(r.comision)||0);
   });
   const porMercado = sum(c.filas, 'mercado', 'comision');
@@ -45597,7 +45697,7 @@ function renderPresupuesto(){
   // $193.480.179: SKANDIA (hoy partido en FPO y FPV), FIDUOCCIDENTE (absorbido
   // en AVAL FIDUCIARIA) y CREDICORP CAPITAL BOLSA (renombrado CREDIBOLSA).
   // Son renombres y reagrupaciones, no un error — pero quedan por fuera.
-  const _conPresupuesto = new Set((_maestroGrupos||[]).map(g=>g.grupo));
+  const _conPresupuesto = new Set((c.gruposAnio||_maestroGrupos||[]).map(g=>g.grupo));
   const _huerfanas = {};
   (_ejecMensual||[]).forEach(r=>{
     if(Number(r.anio) !== c.anio) return;
@@ -46541,7 +46641,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-21 22:02 UTC · v464';
+const BUILD_ID = '2026-12-21 22:36 UTC · v465';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
