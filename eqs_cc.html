@@ -1354,7 +1354,7 @@
         </div>
 
         <div style="margin-top:16px;">
-          <button class="btn primary" style="width:100%;" onclick="registrar()" id="btnRegistrar">Registrar operación</button>
+          <button class="btn primary" style="width:100%;" onclick="registrarConPuntos()" id="btnRegistrar">Registrar operación</button>
         </div>
         <div class="footer-note">El cumplimiento nunca puede caer en festivo CO o US. Por defecto T+2 días hábiles considerando ambos calendarios.</div>
       </div>
@@ -3610,7 +3610,82 @@ function fechaHoyISO(){
   return `${h.getFullYear()}-${String(h.getMonth()+1).padStart(2,'0')}-${String(h.getDate()).padStart(2,'0')}`;
 }
 
-async function guardarPuntosSwapDia(){
+// ---------------------------------------------------------------------
+// LOS PUNTOS DE FÁBRICA NO SON PUNTOS (Sergio, 21-dic)
+// ---------------------------------------------------------------------
+// El formulario nace con 0,70 / 0,80 escritos en el HTML. Los del día se
+// cargan al abrir la página; si la página estaba abierta desde antes de que
+// alguien los guardara, se quedaba con los de fábrica, que parecen reales.
+// El 18-dic los puntos se guardaron a las 8:21 y a las 8:34 se registró el
+// WMCO de HSBC (USD 1,2 MM) con 0,80 en vez de 0,50: la pérdida salió en
+// $4,3 MM y era $2,9 MM. Lo mismo en CITI ese día y en cinco operaciones más
+// desde noviembre.
+//
+// Ahora NADA se registra sin volver a leer los puntos de hoy en Supabase:
+//   · si nadie los ha guardado hoy, no registra y lo dice;
+//   · si son distintos a los de la pantalla, los actualiza, recalcula y pide
+//     revisar antes de registrar (la utilidad que se estaba viendo cambió);
+//   · si no se pudo leer, pregunta con los números a la vista.
+let _guardandoPuntos = null;      // el guardado en curso, para no leer antes de que termine
+function _ptsPantalla(){
+  const n = id => parseLocaleNumber((document.getElementById(id)||{}).value);
+  return { v: n('ptsVenta'), c: n('ptsCompra'), sv: n('spreadVenta'), sc: n('spreadCompra') };
+}
+function _marcarPuntosSinConfirmar(sin){
+  ['ptsVenta','ptsCompra'].forEach(id=>{
+    const el = document.getElementById(id); if(!el) return;
+    el.style.outline = sin ? '2px solid var(--amber,#f59e0b)' : '';
+    el.title = sin ? 'Puntos de fábrica: nadie ha guardado los puntos swap de hoy. Escríbelos antes de registrar.' : '';
+  });
+}
+async function asegurarPuntosDelDia(){
+  if(_guardandoPuntos){ try{ await _guardandoPuntos; }catch(e){} }
+  const P = _ptsPantalla();
+  const f2 = x => (Number(x)||0).toFixed(2);
+  let fila = null;
+  try{
+    const d = await supaFetch('fx_puntos_swap_dia', `fecha=eq.${fechaHoyISO()}`);
+    fila = (d && d[0]) || null;
+  }catch(e){
+    return confirm('No pude leer los puntos swap de hoy en la base (' + (e && e.message || e) + ').\n\n' +
+                   `En tu pantalla hay: venta ${f2(P.v)} · compra ${f2(P.c)}.\n\n` +
+                   '¿Son los de hoy? Aceptar registra con esos; Cancelar no registra.');
+  }
+  if(!fila){
+    _marcarPuntosSinConfirmar(true);
+    alert('NO SE REGISTRÓ.\n\nNadie ha guardado los puntos swap de hoy.\n' +
+          `Los que ves (venta ${f2(P.v)} · compra ${f2(P.c)}) son los de fábrica o los de otro día.\n\n` +
+          'Escribe los puntos de hoy en "Puntos swap" y vuelve a registrar.');
+    return false;
+  }
+  _marcarPuntosSinConfirmar(false);
+  const dv = Number(fila.pts_venta), dc = Number(fila.pts_compra);
+  if(Math.abs(dv - P.v) > 1e-9 || Math.abs(dc - P.c) > 1e-9){
+    document.getElementById('ptsVenta').value = dv.toFixed(2);
+    document.getElementById('ptsCompra').value = dc.toFixed(2);
+    if(fila.spread_venta != null) document.getElementById('spreadVenta').value = Number(fila.spread_venta).toFixed(2);
+    if(fila.spread_compra != null) document.getElementById('spreadCompra').value = Number(fila.spread_compra).toFixed(2);
+    try{ if(typeof _cruceActivo !== 'undefined' && _cruceActivo && typeof recalcularCruceUSD === 'function') recalcularCruceUSD(); else calcular(); }catch(e){}
+    alert('NO SE REGISTRÓ TODAVÍA.\n\n' +
+          `Tu pantalla tenía puntos venta ${f2(P.v)} · compra ${f2(P.c)}.\n` +
+          `Los puntos de hoy son venta ${f2(dv)} · compra ${f2(dc)}.\n\n` +
+          'Ya los actualicé y recalculé: revisa la utilidad y vuelve a registrar.');
+    return false;
+  }
+  return true;
+}
+// El botón "Registrar operación": primero los puntos, después lo de siempre.
+async function registrarConPuntos(){
+  if(!(await asegurarPuntosDelDia())) return;
+  registrar();
+}
+
+function guardarPuntosSwapDia(){
+  _guardandoPuntos = _guardarPuntosSwapDia();
+  _marcarPuntosSinConfirmar(false);
+  return _guardandoPuntos;
+}
+async function _guardarPuntosSwapDia(){
   const payload = {
     fecha: fechaHoyISO(),
     pts_venta: parseLocaleNumber(document.getElementById('ptsVenta').value),
@@ -3638,7 +3713,7 @@ async function guardarPuntosSwapDia(){
 async function cargarPuntosSwapDia(){
   try{
     const data = await supaFetch('fx_puntos_swap_dia', `fecha=eq.${fechaHoyISO()}`);
-    if(data.length === 0) return; // nadie ha tocado nada hoy todavía — se quedan los valores por defecto del HTML
+    if(data.length === 0){ _marcarPuntosSinConfirmar(true); return; } // nadie los ha guardado hoy: quedan los de fábrica, MARCADOS
     const fila = data[0];
     document.getElementById('ptsVenta').value = Number(fila.pts_venta).toFixed(2);
     document.getElementById('ptsCompra').value = Number(fila.pts_compra).toFixed(2);
@@ -12786,6 +12861,7 @@ async function registrarCruceDesdeRVL(){
   if(!p || p._registrando) return;
   const F = _cruceFaltaRegistrar();
   if(F.length){ alert('Falta antes de registrar:\n\n· ' + F.join('\n· ')); return; }
+  if(!(await asegurarPuntosDelDia())) return;
 
   const tipo = document.getElementById('negTipo').value;
   const tSel = (document.getElementById('negTrader')||{}).value || '';
@@ -13333,6 +13409,7 @@ async function registrarLoteFX(){
     alert('Antes de registrar:\n\n' + P.map(x=>'   • '+x).join('\n'));
     return;
   }
+  if(!(await asegurarPuntosDelDia())) return;
   const bloques = _loteFXBloques();
   const mkt = parseLocaleNumber(String(_loteFX.tasaMkt));
   const cli = parseLocaleNumber(String(_loteFX.tasaCli));
@@ -18121,11 +18198,12 @@ function fijarTasaCanasta(cual, v){
 // llama a `registrar()`, que es la función que ya calcula el P&G, el reparto
 // con Mesa Divisas y el cumplimiento. Rearmar el objeto aquí sería un segundo
 // camino para los mismos números, y eso siempre termina mal (Sergio, 15-oct).
-function registrarCanastaEnFX(){
+async function registrarCanastaEnFX(){
   const c = _canastaActual, f = _canastaFX;
   if(!c || !c.filas.length){ alert('No hay canasta.'); return; }
   if(f.conFx !== 'CON'){ alert('Esta canasta está marcada SIN FX.'); return; }
   if(!f.tipo){ alert('Elige el tipo de operación.'); return; }
+  if(!(await asegurarPuntosDelDia())) return;
   if(!(f.tasaMercado > 0) || !(f.tasaFinal > 0)){ alert('Faltan las tasas.'); return; }
 
   const sinPx = c.filas.filter(x => x.precio == null);
@@ -18327,6 +18405,7 @@ async function cerrarCanastaYRegistrar(id){
   const spotReal = numTasa((document.getElementById('spot_'+id)||{}).value);
   const rateUnica = numTasa((document.getElementById('wmco_'+id)||{}).value);
   if(!spotReal || !rateUnica){ alert('Escribe las dos tasas: la ejecutada en el mercado y la del WMCO.'); return; }
+  if(!(await asegurarPuntosDelDia())) return;
 
   const td = document.getElementById('tradeDate').value;
   const sd = document.getElementById('settleDate').value;
@@ -46402,7 +46481,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-21 17:41 UTC · v462';
+const BUILD_ID = '2026-12-21 20:33 UTC · v463';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
