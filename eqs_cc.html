@@ -7440,8 +7440,13 @@ async function generarExcelGenericoEquity(nombreCliente, filasEquity, fileBase, 
     // Symbol ANTES de Portafolio: así la columna Portafolio del detalle queda
     // justo debajo de la del consolidado y el autofit las ajusta parejo
     // (Sergio, 25-ago).
-    headerFila([T.folio,'Side','Symbol',T.portafolio,'Quantity','Price','Gross','Commission','Com %',T.iva,'Net'],
-               ['left','left','left','left','right','right','right','right','right','right','right']);
+    // Con cumplimientos mezclados, el detalle lleva la fecha de cada folio en
+    // la última columna (M, que estaba libre): nada de lo que ya existía
+    // cambia de sitio. Con una sola fecha el cuadro sale como siempre (22-dic).
+    const _detFecha = !!fileBase.detalleConFecha;
+    headerFila([T.folio,'Side','Symbol',T.portafolio,'Quantity','Price','Gross','Commission','Com %',T.iva,'Net']
+                 .concat(_detFecha ? ['Settle Date'] : []),
+               ['left','left','left','left','right','right','right','right','right','right','right','center']);
     const dIni = r;
     _foliosDet.forEach(f=>{
       // El precio va COMPLETO: Fidessa entrega hasta 4 decimales y cortarlo a 2
@@ -7468,10 +7473,14 @@ async function generarExcelGenericoEquity(nombreCliente, filasEquity, fileBase, 
       ws.getCell(`J${r}`).value = f.comPct;
       ws.getCell(`K${r}`).value = iva;
       ws.getCell(`L${r}`).value = neto;
+      if(_detFecha){
+        ws.getCell(`M${r}`).value = f.fechaCum ? fmtFechaCorta(f.fechaCum) : (fileBase.sdTxt || '');
+        ws.getCell(`M${r}`).alignment = { horizontal:'center' };
+      }
       r++;
     });
     const dFin = r-1;
-    const colsDet = ['B','C','D','E','F','G','H','I','J','K','L'];
+    const colsDet = ['B','C','D','E','F','G','H','I','J','K','L'].concat(_detFecha ? ['M'] : []);
     for(let rr=dIni; rr<=dFin; rr++){
       ws.getCell(`F${rr}`).numFmt = '#,##0';
       ws.getCell(`G${rr}`).numFmt = '"$"#,##0.00';
@@ -7577,7 +7586,7 @@ function papeletasDeReporte(cfg, filas, fechaOper, fechaCumpl){
     return {
       lado: esVenta ? 'VENTA' : 'COMPRA',
       fechaOperacion: fechaOper || null,
-      fechaCumplimiento: fechaCumpl || null,
+      fechaCumplimiento: f.fechaCum || fechaCumpl || null,
       especie: f.especie || '',
       cliente: cfg.nombreCompleto || cfg.nombre || '',
       nit: port.nit || cfg.nit || '',
@@ -27860,6 +27869,24 @@ function _esFormatoColfondos(){
     return !!(cfg && cfg.formatoReporte === 'colfondos');
   }catch(e){ return false; }
 }
+// LA ETIQUETA DE CUMPLIMIENTO POR FOLIO, DONDE EL ARCHIVO LA RESPETA (22-dic)
+// *"BTG tiene 1 solo folio T+1 y el resto T+2... esa etiqueta debería ser la
+//  solución para todos, podría tener días con cumplimientos mezclados, y el
+//  calendario es masivo."*
+// Solo se muestra en los formatos cuyo archivo de verdad usa la fecha del
+// folio: una etiqueta que se marca y no hace nada es peor que no tenerla.
+// Hoy: COLFONDOS, el formato genérico (BTG CAYMAN, ALLIANZ, FIDUASHMORE…) y
+// PROTECCIÓN. Porvenir y Seguros Bolívar todavía no.
+function _clienteConCumplPorFolio(){
+  try{
+    const el = document.getElementById('filtroCliente');
+    const cli = el && el.value ? el.value : '';
+    const cfg = cli ? getClienteDB(cli) : null;
+    if(!cfg) return false;
+    if(['colfondos','generico_equity','proteccion'].includes(cfg.formatoReporte)) return true;
+    return typeof normalizarGrupo === 'function' && normalizarGrupo(cli) === 'PROTECCION';
+  }catch(e){ return false; }
+}
 
 // EL CUMPLIMIENTO DEL PANEL TAMBIÉN VALE EN PROTECCIÓN Y PORVENIR (Sergio, 22-dic)
 // *"le puse la fecha de cumplimiento mañana y le pedí generar pero generó
@@ -27901,7 +27928,7 @@ function _tMasDeFecha(cumISO){
 }
 
 function _chipCumplFolio(f){
-  if(!_esFormatoColfondos()) return '';
+  if(!_clienteConCumplPorFolio()) return '';
   const propia = f.fechaCumPropia || '';
   const efectiva = propia || _cumplDeOrden(f.parentOrderId);
   const n = _tMasDeFecha(efectiva);
@@ -31790,15 +31817,65 @@ async function generarGenericoEquityDesdeOrdenes(cliente){
     const comOrden = brutoOrden>0 ? comMontoOrden/brutoOrden : 0;
     const lado = folios[0].lado;
     const especie = folios[0].especie;
-    o.allocations.forEach(a=>{
-      if(a.cantidad<=0) return;
-      filasEquity.push({ lado, especie, portNombre: nomPort(a.portId), cantidad:a.cantidad,
-                         precio:precioPond, comPct:comOrden, parentOrderId:o.parentOrderId,
-                         // CADA FILA CON EL CUMPLIMIENTO DE SU ORDEN (Sergio, 09-nov).
-                         // Vacío = la orden no tiene propio y manda el panel,
-                         // que es el comportamiento de siempre.
-                         fechaCum: o.fechaCum || '' });
-    });
+    // UNA LÍNEA POR FECHA DE CUMPLIMIENTO (Sergio, 22-dic). BTG CAYMAN compró
+    // PEI con un folio a T+1 y el resto a T+2 y el reporte "no dejaba
+    // separarlas": la orden salía en una sola línea con una sola fecha.
+    // Cada folio cumple en su fecha propia si la tiene, y si no en la de su
+    // orden. Con todos en la misma fecha sale EXACTAMENTE la línea de siempre.
+    const _cumDe = f => f.fechaCumPropia || o.fechaCum || '';
+    const _porCum = {};
+    folios.forEach(f=>{ const k = _cumDe(f); (_porCum[k] || (_porCum[k] = [])).push(f); });
+    const _cums = Object.keys(_porCum);
+    if(_cums.length <= 1){
+      o.allocations.forEach(a=>{
+        if(a.cantidad<=0) return;
+        filasEquity.push({ lado, especie, portNombre: nomPort(a.portId), cantidad:a.cantidad,
+                           precio:precioPond, comPct:comOrden, parentOrderId:o.parentOrderId,
+                           // CADA FILA CON EL CUMPLIMIENTO DE SU ORDEN (Sergio, 09-nov).
+                           // Vacío = la orden no tiene propio y manda el panel,
+                           // que es el comportamiento de siempre.
+                           fechaCum: _cums[0] || o.fechaCum || '' });
+      });
+    } else {
+      // Cada fecha con SU precio promedio y SU comisión ponderada. El grupo
+      // más grande va primero para que conserve la llave de siempre en el
+      // registro. Las cantidades son enteras: reparto por mayor resto y el
+      // último grupo se lleva el saldo, así cada portafolio suma lo asignado.
+      const _grupos = _cums.map(k=>{
+        const fs = _porCum[k];
+        const q = fs.reduce((s,f)=>s+f.cantidad,0);
+        const b = fs.reduce((s,f)=>s+f.cantidad*f.precio,0);
+        const c = fs.reduce((s,f)=>s+f.cantidad*f.precio*(f.marca==='bloque'?comBloque:comPantalla),0);
+        return { k, q, b, c };
+      }).sort((x,y)=> y.q - x.q || String(x.k).localeCompare(String(y.k)));
+      const _als = o.allocations.filter(a=>a.cantidad>0);
+      const _saldo = _als.map(a=>a.cantidad);
+      const _totA = _saldo.reduce((s,x)=>s+x,0);
+      _grupos.forEach((g, gi)=>{
+        let ped;
+        if(gi === _grupos.length - 1) ped = _saldo.slice();
+        else {
+          const ex = _als.map((a,i)=>Math.min(a.cantidad * g.q / (_totA||1), _saldo[i]));
+          ped = ex.map(x=>Math.floor(x));
+          let faltan = g.q - ped.reduce((s,x)=>s+x,0);
+          const ord = ex.map((x,i)=>({ i, resto:x-Math.floor(x), tam:_saldo[i] }))
+            .sort((a,b)=> b.resto - a.resto || b.tam - a.tam || a.i - b.i);
+          let vuelta = 0;
+          while(faltan > 0 && vuelta < 1000){
+            let dio = false;
+            for(const c of ord){ if(faltan <= 0) break;
+              if(ped[c.i] < _saldo[c.i]){ ped[c.i]++; faltan--; dio = true; } }
+            if(!dio) break; vuelta++;
+          }
+        }
+        ped.forEach((q,i)=>{
+          _saldo[i] -= q;
+          if(q > 0) filasEquity.push({ lado, especie, portNombre: nomPort(_als[i].portId), cantidad:q,
+            precio: g.q ? g.b/g.q : 0, comPct: g.b ? g.c/g.b : 0,
+            parentOrderId:o.parentOrderId, fechaCum:g.k, _cum:g.k });
+        });
+      });
+    }
     // Para el COR: los folios de ESTA orden, repartidos entre sus portafolios
     // en la misma proporción. Es el detalle que va al pie del reporte.
     repartirFoliosColfondos(
@@ -31826,8 +31903,17 @@ async function generarGenericoEquityDesdeOrdenes(cliente){
   const ok = await previsualizarReporte({
     titulo: `${cfg.nombre} — ${etiquetaVersion(version)}`,
     archivo: `${nombreArchivo} ${fechaSlug}${sufijoVersion(version) ? ' ' + sufijoVersion(version) : ''}.xlsx`,
+    // Con cumplimientos mezclados la vista previa lo muestra: es justo lo
+    // que hay que revisar antes de mandar (22-dic).
+    ...(new Set(filasEquity.map(l=>String(l.fechaCum || fechaCum || ''))).size > 1 ? {
+      columnas: ['Portafolio','Especie','Lado','Cantidad','Precio','Com %','Cumplimiento'],
+      filas: filasEquity.map(f=>{ const fc = f.fechaCum || fechaCum || ''; const n = _tMasDeFecha(fc);
+        return [f.portNombre, f.especie, f.lado, fmtInt(f.cantidad), fmtRate(f.precio), (f.comPct*100).toFixed(4)+'%',
+                (fc ? fmtFechaCorta(fc) : '—') + (n == null ? '' : ' · T+' + n)]; }),
+    } : {
     columnas: ['Portafolio','Especie','Lado','Cantidad','Precio','Com %'],
     filas: filasEquity.map(f=>[f.portNombre, f.especie, f.lado, fmtInt(f.cantidad), fmtRate(f.precio), (f.comPct*100).toFixed(4)+'%']),
+    }),
     totales: `${filasEquity.length} línea(s) · ${fmtInt(filasEquity.reduce((s,f)=>s+f.cantidad,0))} acciones` +
       (()=>{ const excl = [..._tradesConsolidar].filter(o=>_lineasNoReportar.has(String(o))).length;
              return excl ? ` · <span style="color:var(--accent,#818cf8);">${excl} excluida(s) por la marca "no se reporta"</span>` : ''; })(),
@@ -31849,8 +31935,14 @@ async function generarGenericoEquityDesdeOrdenes(cliente){
   // construcción cuadra porque la orden y sus folios suman lo mismo.
   const foliosDetalle = [];
   completas.forEach(o=>{
-    const fol = foliosFidessa.filter(f=>String(f.parentOrderId)===String(o.parentOrderId));
-    const lineas = filasEquity.filter(x=>String(x.parentOrderId)===String(o.parentOrderId));
+    const _folTodos = foliosFidessa.filter(f=>String(f.parentOrderId)===String(o.parentOrderId));
+    const _linTodas = filasEquity.filter(x=>String(x.parentOrderId)===String(o.parentOrderId));
+    // Una orden partida por fecha de cumplimiento se detalla grupo por grupo:
+    // los folios T+1 contra la línea T+1 y los T+2 contra la suya (22-dic).
+    [...new Set(_linTodas.map(l=>l._cum))].forEach(_ck=>{
+    const fol = _ck === undefined ? _folTodos
+              : _folTodos.filter(f=>(f.fechaCumPropia || o.fechaCum || '') === _ck);
+    const lineas = _linTodas.filter(l=>l._cum === _ck);
     const totalOrden = fol.reduce((a,f)=>a+f.cantidad,0);
     if(!totalOrden || !lineas.length) return;
     const totalAlloc = lineas.reduce((a,l)=>a+(Number(l.cantidad)||0),0);
@@ -31892,10 +31984,17 @@ async function generarGenericoEquityDesdeOrdenes(cliente){
           // va ponderado; el detalle va folio por folio, igual que el COR.
           precio: f.precio, comPct: (f.marca === 'bloque' ? comBloque : comPantalla),
           portNombre: lineas[i].portNombre,
+          // El cumplimiento de ESTE folio, para el detalle (22-dic).
+          fechaCum: f.fechaCumPropia || lineas[i].fechaCum || o.fechaCum || '',
         });
       });
     });
+    });
   });
+  // ¿El archivo trae más de una fecha de cumplimiento? Entonces el detalle
+  // lleva la columna Settle Date, para que se vea qué folio cumple cuándo.
+  const _cumsArchivo = new Set(filasEquity.map(l=>String(l.fechaCum || fechaCum || '')));
+  const _detalleConFecha = _cumsArchivo.size > 1;
 
   // `reporteIngles` lo pide la ficha del cliente. Los del book CSI (FALCOM,
   // MONEDA, ASHMORE, TORDESILHAS, IMPERA) reciben el archivo en ingles
@@ -31903,6 +32002,7 @@ async function generarGenericoEquityDesdeOrdenes(cliente){
   await generarExcelGenericoEquity(cfg.nombre, filasEquity, {
     name: nombreArchivo + (sufijoVersion(version) ? ' ' + sufijoVersion(version) : ''), fechaSlug, tdTxt, sdTxt,
     foliosDetalle,
+    detalleConFecha: _detalleConFecha,
     // La fecha del reporte manda sobre "hoy": si se regenera el reporte de
     // ayer, los archivos tienen que caer en la carpeta de AYER.
     fechaISO: fechaReg || null,
@@ -33636,7 +33736,7 @@ function mostrarAprobacionProteccion(cliente, loteDet){
     const _opsProt = {};
     (loteDet||[]).forEach(f=>{
       const port = f.portNombre || f.portafolio || '';
-      const k = String(f.especie||'') + '|' + String(f.lado||'') + '|' + port;
+      const k = String(f.especie||'') + '|' + String(f.lado||'') + '|' + port + '|' + String(f.fechaCum||'').slice(0,10);
       const a = _opsProt[k] || (_opsProt[k] = {
         portafolio: { nombre: port }, especie: f.especie, lado: f.lado,
         cantidad: 0, bruto: 0, comMonto: 0, ivaMonto: 0,
@@ -46731,7 +46831,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-22 16:41 UTC · v467';
+const BUILD_ID = '2026-12-22 17:07 UTC · v468';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
