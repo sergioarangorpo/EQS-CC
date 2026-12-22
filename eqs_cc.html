@@ -35060,7 +35060,13 @@ const _PORV_ALIAS = {
 const _porvLlave = t => String(t||'').toUpperCase().normalize('NFD')
   .replace(/[̀-ͯ]/g,'').replace(/[^A-Z0-9]/g,'');
 function _porvAlias(texto){
-  const nombre = _PORV_ALIAS[_porvLlave(texto)];
+  // "ESTRATEGIAS INMOBILIARIAS 2016" ES EL TRAMO I (Sergio, 22-dic). El maestro
+  // de grupos llama así al deceval 2014266 y PARAMETROS le dice "Tramo I": por
+  // palabras, "2016" no calza con ningún tramo y el fondo quedaba sin
+  // reconocer. Vale escrito completo o recortado (ESTRAT INMOB 2016).
+  const _ll = _porvLlave(texto);
+  const nombre = _PORV_ALIAS[_ll] ||
+    ((/INMOB/.test(_ll) && /2016/.test(_ll)) ? 'Estrategias Inmobiliarias Tramo I' : null);
   if(!nombre) return null;
   // Si algun dia renombran el fondo en PARAMETROS, mejor devolver null y pedir
   // la mano que asignar a un fondo que ya no existe.
@@ -46831,7 +46837,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-22 17:07 UTC · v468';
+const BUILD_ID = '2026-12-22 17:20 UTC · v469';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
