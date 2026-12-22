@@ -30022,7 +30022,21 @@ function interpretarCanastaRVI(){
     mz.asignaciones.forEach(a=>alloc.push(a));
     mz.avisos.forEach(a=>avisosMatriz.push(a));
   }
-  if(!alloc.length) _filasCanasta(document.getElementById('canastaAlloc').value).forEach(c=>{
+  // LA COLUMNA "PORTAFOLIO" MANDA CUANDO EL CUADRO TRAE TÍTULOS (Sergio, 22-dic)
+  // Fiduciaria Sura mandó "Portafolio | Lado | Cantidad | Ticker | Nombre |
+  // ISIN | Moneda". El portafolio se adivinaba como "el texto más largo de la
+  // fila", y el NOMBRE del ETF ("ISHARES USD CORP BOND USD D") es más largo
+  // que "PA MOCHUELO": salían doce líneas con el nombre del ETF como
+  // portafolio. Con títulos, se lee la columna que dice Portafolio. Sin
+  // títulos sigue como antes, y además se prefiere el texto que SÍ exista
+  // en la ficha del cliente (eso se resuelve más abajo, con `cands`).
+  const _filasAlloc = _filasCanasta(document.getElementById('canastaAlloc').value);
+  const _RX_TIT_PORT = /^(PORTAFOLIOS?|PORTFOLIOS?|FONDOS?|FUNDS?|CUENTAS?|ACCOUNTS?|PATRIMONIOS?)\s*:?$/i;
+  const _RX_TIT_OTRO = /^(LADO|SIDE|CANTIDAD|QTY|QUANTITY|UNITS|UNIDADES|TICKER|ISIN|NOMBRE|NAME|MONEDA|CURRENCY|ESPECIE)\s*:?$/i;
+  const _titulos = _filasAlloc.find(c => c.some(x=>_RX_TIT_PORT.test(x)) && c.some(x=>_RX_TIT_OTRO.test(x))) || null;
+  const _iPortTit = _titulos ? _titulos.findIndex(x=>_RX_TIT_PORT.test(x)) : -1;
+  if(!alloc.length) _filasAlloc.forEach(c=>{
+    if(c === _titulos) return;
     const nums = c.map(_numCanasta).map((n,i)=>({n,i})).filter(x=>isFinite(x.n));
     const units = nums.length ? _cantCanasta(c[nums[nums.length-1].i]) : NaN;
     if(!units) return;
@@ -30032,13 +30046,20 @@ function interpretarCanastaRVI(){
     c.forEach(x=>{ if(/EQUITY/i.test(x)) tk = _tickerCanasta(x); });
     if(!tk) tk = c.map(_tickerCanasta).find(x=>ejec[x]) || '';
     // El portafolio: el campo de texto más largo que no sea ISIN ni ticker.
-    const port = c.filter(x=>
+    const cands = c.filter(x=>
       !/^[A-Z]{2}[A-Z0-9]{9}\d$/i.test(String(x).trim()) &&
       !/EQUITY/i.test(x) && !/^(BUY|SELL|B|S)$/i.test(String(x).trim()) &&
+      !/^(USD|COP|EUR|GBP|CAD)$/i.test(String(x).trim()) &&
       !isFinite(_numCanasta(x)))
-      .sort((a,b)=>b.length - a.length)[0] || '';
+      .sort((a,b)=>b.length - a.length);
+    let port = cands[0] || '';
+    // Con títulos y la fila completa, la columna Portafolio es la que vale.
+    const _deTitulo = _titulos && _iPortTit >= 0 && c.length === _titulos.length &&
+                      cands.includes(c[_iPortTit]);
+    if(_deTitulo) port = c[_iPortTit];
     if(!tk) return;
-    alloc.push({ port: String(port).trim(), ticker: tk, units, isin: isin || '' });
+    alloc.push({ port: String(port).trim(), ticker: tk, units, isin: isin || '',
+                 cands: _deTitulo ? null : cands.map(x=>String(x).trim()) });
   });
 
   // ---- UPDATE con UN SOLO ESPACIO entre campos ----
@@ -30205,6 +30226,15 @@ function interpretarCanastaRVI(){
     });
     return mejor;
   };
+  // Sin títulos, entre los textos de la fila gana el que SÍ es un portafolio
+  // de la ficha; el más largo queda solo como último recurso.
+  alloc.forEach(a=>{
+    if(a.cands && a.cands.length > 1 && !buscaPort(a.port)){
+      const otro = a.cands.find(x=>buscaPort(x));
+      if(otro) a.port = otro;
+    }
+    delete a.cands;
+  });
   alloc.forEach(a=>{ const p = buscaPort(a.port); if(p) a.port = p; });
   const sinPort = [...new Set(alloc.map(a=>a.port))].filter(pz=>!buscaPort(pz));
   // Cuando no se encuentra, se dice CUÁL se le parece. Buscar a mano entre 40
@@ -46641,7 +46671,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-21 22:36 UTC · v465';
+const BUILD_ID = '2026-12-22 15:04 UTC · v466';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
