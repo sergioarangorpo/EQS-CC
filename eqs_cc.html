@@ -8687,6 +8687,13 @@ async function generarExcelCCFFMM(macro, loteDet, fechaSlug){
       (()=>{
         if(f.fechaCumpl instanceof Date) return f.fechaCumpl;
         if(f.fechaCumpl) return f.fechaCumpl;
+        // El calendario del panel también vale aquí (22-dic): antes este
+        // archivo salía siempre en T+2 aunque se le pusiera otra fecha.
+        {
+          const _p = _fechaCumDeFila({ fechaCum: f.fechaCumPropia || f.fechaCum ||
+                       ((document.getElementById('fechaCumplimiento')||{}).value || '') }, null);
+          if(_p) return _p;
+        }
         const b = (f.fechaReg instanceof Date) ? f.fechaReg : hoyDate;
         const base = new Date(b.getFullYear(), b.getMonth(), b.getDate());
         const c = sumarDiasHabiles(base, 2, 'CO');
@@ -27854,6 +27861,29 @@ function _esFormatoColfondos(){
   }catch(e){ return false; }
 }
 
+// EL CUMPLIMIENTO DEL PANEL TAMBIÉN VALE EN PROTECCIÓN Y PORVENIR (Sergio, 22-dic)
+// *"le puse la fecha de cumplimiento mañana y le pedí generar pero generó
+//  normal, T+2. Parece que ese cuadro no funciona."*
+// Y no funcionaba: los dos archivos de PROTECCIÓN tenían escrito "hoy más dos
+// hábiles" y no leían nada; el registro quedaba sin fecha y la planilla
+// asumía T+2. PORVENIR tenía su propio selector (T+0…T+3), suelto del
+// calendario: uno podía decir T+1 y el otro T+2.
+// Ahora hay UNA fecha: la del folio si tiene la suya, y si no la del panel.
+// Con el panel en T+2 todo sale exactamente como antes.
+function _fechaCumDeFila(f, respaldo){
+  const t = f && f.fechaCum;
+  if(t instanceof Date && !isNaN(t)) return new Date(t.getFullYear(), t.getMonth(), t.getDate());
+  if(t){ const d = parseFechaLocal(String(t).slice(0,10)); if(d && !isNaN(d)) return d; }
+  return respaldo;
+}
+// "T+1" → la fecha ISO que le corresponde contando desde el registro del panel.
+function _cumISODeTMas(n){
+  const el = document.getElementById('fechaRegistro');
+  const reg = el && el.value ? parseFechaLocal(el.value) : null;
+  if(!reg || !(n >= 0)) return '';
+  return _isoLocal(n === 0 ? reg : sumarDiasHabiles(reg, n, 'CO'));
+}
+
 // Días hábiles entre el registro y una fecha de cumplimiento (null si no se puede).
 function _tMasDeFecha(cumISO){
   const elReg = document.getElementById('fechaRegistro');
@@ -32574,6 +32604,22 @@ async function generarReporte(){
     const _registrarPorv = () => loteDetPorv || loteDet;
     const ok = await confirmarPorvenir(cliente, seleccionados, comUnica, version);
     if(!ok) return;
+    // UNA SOLA FECHA (22-dic). El selector de la confirmación arranca en lo que
+    // diga el calendario; si ahí se cambia, la fecha de las líneas lo sigue,
+    // para que el "T+1" del archivo y la fecha del registro no se contradigan.
+    {
+      const _m = /T\+(\d)/.exec(String(window._porvCumplimiento||''));
+      const _nSel = _m ? Number(_m[1]) : null;
+      if(_nSel != null && _nSel !== _tMasDeFecha(fechaCum)){
+        const _iso = _cumISODeTMas(_nSel);
+        if(_iso){
+          [loteDet, loteDetPorv, loteOps].forEach(L=>(L||[]).forEach(f=>{
+            if(f && (!f.fechaCum || f.fechaCum === fechaCum)) f.fechaCum = _iso; }));
+          const _elC = document.getElementById('fechaCumplimiento');
+          if(_elC){ _elC.value = _iso; if(typeof _pintarNotaCumpl === 'function') _pintarNotaCumpl(); }
+        }
+      }
+    }
     // Cada portafolio tiene que tener SU trader elegido: va en NOTES y cambia
     // con cada orden. Antes, si la lista no salía, el reporte tomaba el primero
     // de la lista y salía a nombre de quien no dio la orden (Sergio, 17-sep).
@@ -33544,6 +33590,14 @@ function mostrarAprobacionProteccion(cliente, loteDet){
   const totalReportar = loteDet.reduce((s,f)=>s+f.cantidad,0);
   const modal = document.getElementById('modalAprobProteccion');
   document.getElementById('aprobProtBody').innerHTML = `
+    ${(()=>{
+      // El cumplimiento que va a salir en los dos archivos, a la vista (22-dic).
+      const fs = [...new Set((loteDet||[]).map(f=>String(f.fechaCum||'').slice(0,10)).filter(Boolean))].sort();
+      if(!fs.length) return `<div class="field-note" style="margin-bottom:8px;">Cumplimiento: <b>T+2</b> (el panel no tiene fecha).</div>`;
+      const txt = fs.map(x=>{ const n = _tMasDeFecha(x); return `<b>${fmtFechaCorta(x)}</b>` + (n == null ? '' : ` · T+${n}`); }).join(' y ');
+      const raro = fs.some(x=>_tMasDeFecha(x) !== 2);
+      return `<div style="margin-bottom:8px;font-size:12.5px;${raro ? 'color:var(--amber,#f59e0b);font-weight:600;' : 'opacity:.8;'}">Cumplimiento: ${txt}</div>`;
+    })()}
     <div class="field-note" style="margin-bottom:12px;">
       Revisa antes de generar. <b>Cantidad</b> es lo que vamos a reportar; <b>Ejecutado</b> es el QTY DONE real de EMSX/Fidessa. La columna <b>✓/dif</b> debe estar en verde.
       ${hayProblemas ? '<br><span style="color:var(--sell);">⚠️ Hay diferencias o folios sin portafolio — revísalos antes de aprobar.</span>' : ''}
@@ -33586,6 +33640,10 @@ function mostrarAprobacionProteccion(cliente, loteDet){
       const a = _opsProt[k] || (_opsProt[k] = {
         portafolio: { nombre: port }, especie: f.especie, lado: f.lado,
         cantidad: 0, bruto: 0, comMonto: 0, ivaMonto: 0,
+        // El cumplimiento viaja al registro: es el que lee la planilla. Si la
+        // línea cumple en T+2 queda vacío, como siempre (22-dic).
+        fechaCum: (f.fechaCum && _tMasDeFecha(String(f.fechaCum).slice(0,10)) !== 2)
+                    ? String(f.fechaCum).slice(0,10) : null,
       });
       const q = Number(f.cantidad)||0, px = Number(f.precio)||0;
       a.cantidad += q;
@@ -34342,7 +34400,7 @@ async function generarReporteProteccion(cliente, loteDet){
     const fila = [
       f.fraccion || 1,
       soloFecha(fechaReg),
-      soloFecha(fechaCum),
+      soloFecha(_fechaCumDeFila(f, fechaCum)),
       folioProteccion(tcn),
       f.especie,
       f.lado,
@@ -34476,7 +34534,7 @@ async function generarCredicorpProteccion(loteDet){
       'CREDICOR_CO_CDB',
       deskType,
       soloFecha(hoyDate),
-      soloFecha(fechaCum),
+      soloFecha(_fechaCumDeFila(f, fechaCum)),
       f.portafolio || '',
       f.cantidad,
       f.trader || PROTECCION_TRADER_DEFAULT,   // Originating Trader del portafolio (default ASGA)
@@ -35087,7 +35145,9 @@ function confirmarPorvenir(cliente, folios, comUnica, version){
           <div style="display:flex;gap:16px;margin-top:14px;">
             <div class="tb-field"><label>Cumplimiento</label>
               <select id="porvCumpl" style="width:110px;">
-                ${['T+0','T+1','T+2','T+3'].map(x=>`<option ${x==='T+2'?'selected':''}>${x}</option>`).join('')}
+                ${(()=>{ const n = _tMasDeFecha(_valCampoFecha('fechaCumplimiento'));
+                         const def = (n != null && n >= 0 && n <= 3) ? 'T+' + n : 'T+2';
+                         return ['T+0','T+1','T+2','T+3'].map(x=>`<option ${x===def?'selected':''}>${x}</option>`).join(''); })()}
               </select></div>
             <div class="tb-field"><label>Medio</label>
               <select id="porvMedio" style="width:120px;">
@@ -46671,7 +46731,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-22 15:04 UTC · v466';
+const BUILD_ID = '2026-12-22 16:41 UTC · v467';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
