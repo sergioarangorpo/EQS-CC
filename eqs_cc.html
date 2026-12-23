@@ -22834,26 +22834,53 @@ function resumenCorreoComisionesFX(filas){
   }catch(e){ console.warn('resumen del correo Comisiones FX:', e.message); return ''; }
 }
 
+// LO QUE SE MANDA POR CORREO TAMBIÉN QUEDA EN LA CARPETA (Sergio, 23-dic)
+// -------------------------------------------------------------------
+// *"Si se envió por correo debería descargar a la carpeta, sobre todo para
+//  que nos quede la trazabilidad del día en la carpeta, así matamos 2 pájaros
+//  de 1 solo tiro."* El 23-dic la planilla RVI de PROTECCIÓN salió por 📧 y el
+// Dashboard siguió diciendo "RVI · SIN PLANILLA BO": el registro solo lo
+// escribía el botón de descargar.
+//
+// Solo corre cuando el PC confirmó el correo. Guarda el MISMO archivo que se
+// adjuntó. Una falla acá no tumba el correo, que ya salió: se avisa y sigue.
+async function _correoAlaCarpeta(nombre, buf){
+  try{ await entregarArchivoInterno(nombre, buf); }
+  catch(e){ console.warn('El correo salió, pero no se pudo guardar la copia en la carpeta:', e.message); }
+}
+// La planilla del BO queda registrada SOLO para el cliente que aún no tiene
+// registro hoy: descargar y después mandar el mismo archivo no lo sube a v2.
+async function _registrarPlanillaBOCorreo(resumen){
+  try{
+    const faltan = (resumen||[]).filter(r => vecesCargadoCOR('BO', r.cliente) === 0);
+    if(!faltan.length) return;
+    await guardarEnLotesSupabase('cargas_cor', faltan.map(r=>({
+      fecha: _hoyISO(), modulo: 'BO', cliente: r.cliente, version: 1, n_filas: r.n, generado_por: 'SAR',
+    })));
+    await cargarRegistroCOR();
+    renderModuloReportes();
+    if(typeof renderDashPendientes === 'function') renderDashPendientes();
+  }catch(e){ console.warn('No se pudo registrar la planilla BO enviada por correo:', e.message); }
+}
+
 // Abre el borrador al BO con la planilla de RVI/RFI adjunta.
-// OJO: esto NO registra en cargas_cor. El badge de versión significa "generaste
-// el archivo", y ese significado lo tiene desde el 07-sep; mandarlo por correo
-// no lo cambia. Si prefieres que el correo también cuente como carga, es una
-// línea — pero entonces bajar y mandar el mismo archivo lo dejaría en v2.
 async function correoPlanillaBO(btn){
   if(typeof ExcelJS === 'undefined'){ alert('No se pudo cargar ExcelJS.'); return; }
   const clientes = clientesRVIdeHoy();
-  const { filas } = filasPlanillaBO(clientes);
+  const { filas, resumen } = filasPlanillaBO(clientes);
   if(!filas.length){ alert('No hay operaciones de RVI ni de RFI de hoy para la planilla.'); return; }
   if(!_planillaBOCuadra(filas)) return;
   try{
     const wb = await _libroPlanillaBO(filas);
-    await pedirAlPC('CORREO_PLANILLA', btn, null, 90, {
+    const buf = await wb.xlsx.writeBuffer(), nombre = _nombrePlanillaBO();
+    const ok = await pedirAlPC('CORREO_PLANILLA', btn, null, 90, {
       tipo: 'rvi',
-      nombre_archivo: _nombrePlanillaBO(),
-      archivo_b64: await _aBase64(await wb.xlsx.writeBuffer()),
+      nombre_archivo: nombre,
+      archivo_b64: await _aBase64(buf),
       lineas: _ceLineas(filas.length, resumenCorreoPlanillaBO(filas)),
       clientes: clientes.length,
     });
+    if(ok){ await _correoAlaCarpeta(nombre, buf); await _registrarPlanillaBOCorreo(resumen); }
   }catch(e){ alert('No se pudo armar la planilla: ' + e.message); }
 }
 
@@ -23161,12 +23188,14 @@ async function correoPlanillaFX(btn){
   if(!_fxPlanillaLista(filas)) return;
   try{
     const wb = _fxLibroPlanilla(filas);
-    await pedirAlPC('CORREO_PLANILLA', btn, null, 90, {
+    const buf = await wb.xlsx.writeBuffer(), nombre = _fxNombrePlanilla();
+    const ok = await pedirAlPC('CORREO_PLANILLA', btn, null, 90, {
       tipo: 'fx',
-      nombre_archivo: _fxNombrePlanilla(),
-      archivo_b64: await _aBase64(await wb.xlsx.writeBuffer()),
+      nombre_archivo: nombre,
+      archivo_b64: await _aBase64(buf),
       lineas: _ceLineas(filas.length, resumenCorreoPlanillaFX(filas)),
     });
+    if(ok) await _correoAlaCarpeta(nombre, buf);
   }catch(e){ alert('No se pudo armar la planilla: ' + e.message); }
 }
 
@@ -23408,7 +23437,7 @@ async function correoComisionesFX(btn){
       archivo_b64: await _aBase64(r.buf),
       lineas: _ceLineas(r.filas.length, resumenCorreoComisionesFX(r.filas)),
     });
-    if(ok) await _registrarComisionesFX(r.filas);
+    if(ok){ await _correoAlaCarpeta(r.nombre, r.buf); await _registrarComisionesFX(r.filas); }
   }catch(e){ alert('No se pudo armar las comisiones: ' + e.message); }
 }
 
@@ -47120,7 +47149,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-23 19:00 UTC · v474';
+const BUILD_ID = '2026-12-23 19:30 UTC · v475';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
