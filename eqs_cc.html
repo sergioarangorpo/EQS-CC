@@ -5908,6 +5908,12 @@ async function verificarNegocioRFI(isin){
   }catch(e){ alert('No se pudo guardar la verificación: ' + e.message); }
 }
 
+function _rfiFechaOperacion(a2){
+  const hoy = parseFechaLocal(_hoyISO());
+  if(a2 && typeof a2.getFullYear === 'function' && !isNaN(a2) && a2 < hoy) return a2;
+  return hoy;
+}
+
 async function cargarBlotterRFI(input){
   const file = input && input.files && input.files[0];
   if(!file) return;
@@ -5918,8 +5924,15 @@ async function cargarBlotterRFI(input){
     await wb.xlsx.load(await file.arrayBuffer());
     const ws = wb.worksheets[0];
 
-    // La fecha de OPERACIÓN va sola en A2; la de cumplimiento, en cada fila.
-    const fechaOp = _rfiFecha(ws.getCell('A2').value);
+    // A2 NO ES LA FECHA DE OPERACIÓN (Sergio, 22-dic): *"debería ser
+    // liquidación hoy, cumplimiento mañana"*. A2 es la fecha por la que el
+    // blotter agrupa, y es la de CUMPLIMIENTO: las 39 operaciones cargadas
+    // desde septiembre tienen A2 igual al settle de sus filas. Leída como
+    // operación, todo RFI salía en la planilla con liquidación de mañana, y
+    // una del 31-dic habría caído en el presupuesto del año siguiente.
+    // La operación es el día en que se carga el blotter. A2 solo se respeta
+    // si es anterior a hoy (un blotter atrasado).
+    const fechaOp = _rfiFechaOperacion(_rfiFecha(ws.getCell('A2').value));
 
     const filas = [];
     ws.eachRow((row, n)=>{
@@ -5997,10 +6010,19 @@ function _rfiFecha(v){
 // Ahora el cliente es la contraparte que NO está en esta lista, sea cual sea
 // el lado. Si no queda ninguna, o queda más de una distinta, el negocio lleva
 // `problemaCliente` y nadie adivina: la planilla lo avisa y no lo mete.
-const RFI_CONTRAPARTES_INTERNAS = ['ASB', 'CO-ASBRFI', 'PE-CREDICORP SECURIT'];
+const RFI_CONTRAPARTES_INTERNAS = ['ASB', 'CO-ASBRFI', 'PE-CREDICORP SECURIT', 'CREDICORP MIAMI'];
+// CUALQUIER "CREDICORP" ES LA CASA (Sergio, 22-dic). El 22-dic la mesa le
+// compró a CREDICORP MIAMI y le vendió a Colfondos. Miami no estaba en la
+// lista, así que el negocio quedó con "más de un cliente" y la Planilla COP
+// dejó por fuera los dos bonos: US$1.112 de utilidad, $1,9 M de comisión.
+// Además la verificación quedó a nombre de Miami. Una contraparte nueva de
+// la casa no debería volver a tumbar la planilla: si el nombre dice
+// CREDICORP, es interna.
 function _rfiEsInterna(nombre){
   const n = String(nombre||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
-  return !!n && RFI_CONTRAPARTES_INTERNAS.some(x => x.toUpperCase().replace(/[^A-Z0-9]/g,'') === n);
+  if(!n) return false;
+  if(/CREDICORP/.test(n)) return true;
+  return RFI_CONTRAPARTES_INTERNAS.some(x => x.toUpperCase().replace(/[^A-Z0-9]/g,'') === n);
 }
 
 function negociosRFI(){
@@ -22262,8 +22284,33 @@ function _confFechaTexto(d, m, y){
   const mm = _CONF_MESES[String(m||'').toLowerCase()];
   return mm ? `${y}-${String(mm).padStart(2,'0')}-${String(d).padStart(2,'0')}` : '';
 }
+// FLOW TRADERS EN PDF (Sergio, 22-dic). Flow mandaba Excel; el 22-dic mandó
+// PDF y el lector de PDF solo entendía el de Tradition: el aviso decía
+// "Falta: FLWU" con las cuatro confirmaciones cargadas. Cada operación es una
+// fila: fecha, cumplimiento, NUESTRO lado, símbolo, plaza, precio, cantidad,
+// bruto, SEC fee, comisión, neto, moneda e ISIN.
+function _confOpsFlowPDF(t, archivo){
+  const ops = [];
+  const num = x => Number(String(x||'').replace(/[$,\s]/g,''));
+  const f = x => { const m = String(x).match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+                   return m ? `${m[3]}-${m[1].padStart(2,'0')}-${m[2].padStart(2,'0')}` : ''; };
+  const rx = /(\d{1,2}\/\d{1,2}\/\d{4})\s+(\d{1,2}\/\d{1,2}\/\d{4})\s+(Buy|Sell|Short Sell)\s+([A-Z0-9.\/]+)\s+([A-Z]{2})\s+([\d,]*\.?\d+)\s+([\d,]+(?:\.\d+)?)\s+\$?\s*([\d,]+\.\d+)\s+\$?\s*([\d,]+\.\d+)\s+\$?\s*([\d,]+\.\d+)\s+\$?\s*([\d,]+\.\d+)\s+([A-Z]{3})\s+([A-Z]{2}[A-Z0-9]{9}\d)/g;
+  let m;
+  while((m = rx.exec(t))){
+    const lado = /^buy$/i.test(m[3]) ? 'COMPRA' : 'VENTA';
+    ops.push({ broker:'FLWU', archivo, lado, qty:num(m[7]), px:num(m[6]),
+               gross:redondear(num(m[8]),2), fees:redondear(num(m[9]),2), com:redondear(num(m[10]),2),
+               net:redondear(num(m[11]),2), sym:String(m[4]).toUpperCase(), isin:m[13].toUpperCase(), cusip:'',
+               td:f(m[1]), sd:f(m[2]) });
+  }
+  return ops;
+}
 function leerConfirmacionPDFTexto(texto, archivo){
   const t = String(texto||'').replace(/\s+/g, ' ');
+  if(/FLOW\s*TRADERS|COUNTERPARTY DIRECTION/i.test(t)){
+    const opsF = _confOpsFlowPDF(t, archivo);
+    if(opsF.length) return { broker:'FLWU', ops: opsF, error:'' };
+  }
   const broker = /TFS DERIVATIVES|TRADITION/i.test(t) ? 'TFSC' : _confBrokerDeTexto(t, archivo);
   const ops = [];
   // Puede venir más de una confirmación en el mismo PDF: se parte por "You have".
@@ -22365,6 +22412,20 @@ async function cargarConfirmacionesArchivos(files){
       if(!r.broker) errores.push(`${f.name}: no reconocí el broker; se compara sin juzgar el broker.`);
       // El mismo archivo subido dos veces reemplaza al anterior.
       _confBroker = _confBroker.filter(x => x.archivo !== f.name).concat(r.ops);
+      // FLOW MANDA CONFIRMACIONES ACUMULATIVAS (22-dic): cada PDF repite las
+      // operaciones del anterior y agrega una. Cargando los cuatro, SPXS salía
+      // cuatro veces. La misma operación de Flow en dos archivos es UNA.
+      {
+        const _vistas = new Set();
+        _confBroker = _confBroker.filter(x=>{
+          if(x.broker !== 'FLWU') return true;
+          const k = [x.isin, x.sym, x.lado, x.qty, x.px, x.td, x.sd, x.net].join('|');
+          const kk = k + '#' + x.archivo;
+          // dentro de un mismo archivo dos filas iguales sí son dos operaciones
+          if(_vistas.has(k) && !_vistas.has(kk)) return false;
+          _vistas.add(k); _vistas.add(kk); return true;
+        });
+      }
     }catch(e){ errores.push(`${f.name}: ${e.message}`); }
   }
   renderConfBrokerRVI();
@@ -22382,8 +22443,13 @@ async function cargarConfirmacionesArchivos(files){
 }
 
 // Filas de NUESTRA pata en la planilla (no las del cliente ni errores).
+// RFI NO ENTRA AQUÍ (Sergio, 22-dic). El aviso decía "Falta: CREDICORP MIAMI,
+// CO-COLFON CLASS INVE": las contrapartes de renta fija, tratadas como
+// brokers a los que les faltaba la confirmación. RFI se cuadra contra su
+// blotter, no contra confirmaciones de broker.
 function _confFilasNuestras(filas){
-  return (filas||[]).filter(f => f._pata !== 'cliente' && !f._esError && f['CLIENTE']);
+  return (filas||[]).filter(f => f._pata !== 'cliente' && !f._esError && f['CLIENTE'] &&
+                                 f['TIPO OP'] !== 'RFI');
 }
 
 // Compara lo cargado contra la planilla de hoy (todos los clientes de RVI).
@@ -46837,7 +46903,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-22 17:20 UTC · v469';
+const BUILD_ID = '2026-12-23 10:17 UTC · v470';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
