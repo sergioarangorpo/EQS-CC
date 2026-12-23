@@ -43601,6 +43601,29 @@ function _rshVidaMedia(ratios){
 // El ratio A/B y B/A son el mismo par visto al derecho y al revés: el z de
 // uno es el del otro con el signo cambiado. Se calcula media matriz.
 // `sectorDe` es ticker -> sector; si no hay, el filtro de sector no aplica.
+// EL Z-SCORE SE MIDE EN LOGARITMOS (Sergio, 23-dic)
+// ---------------------------------------------------------------------
+// Era (ratio de hoy − media del ratio) / desviación del ratio. Con el ratio
+// simple una subida de 100 a 150 pesa más que una caída de 100 a 67, que es
+// el mismo movimiento al revés: infla los z positivos y recorta los
+// negativos, y el z de A/B no es el espejo del de B/A. Medido con los cierres
+// de la BVC, la diferencia llegaba a 0,18σ y cambiaba de lado del umbral de
+// 2σ a pares como BOGOTA/PFGRUPOARG (−1,93 → −2,11).
+// Ahora todo se mide sobre ln(ratio), que además es como ya se prueba la
+// reversión a la media (`_rshVidaMedia`). El ratio se sigue MOSTRANDO en
+// precios: la media es la geométrica y las bandas son exp(media ± kσ), por
+// eso la de arriba queda un poco más lejos que la de abajo. El percentil no
+// cambia: no depende de la escala.
+function _rshEstLog(rs){
+  const ls = rs.map(v=>Math.log(v));
+  const ml = ls.reduce((s,v)=>s+v,0)/ls.length;
+  const sl = Math.sqrt(ls.reduce((s,v)=>s+(v-ml)*(v-ml),0)/ls.length) || 0;
+  const hoy = ls[ls.length-1];
+  return { ml, sl, z: sl ? (hoy-ml)/sl : 0, prom: Math.exp(ml) };
+}
+// El nivel del ratio a k desviaciones de su media.
+const _rshNivel = (d, k) => Math.exp(d.ml + k*d.sl);
+
 function _rshMtzCalcular(series, isins, minDias, sectorDe){
   const celdas = {}, pares = [];
   const sec = t => sectorDe ? (sectorDe[String(t||'').toUpperCase()] || null) : null;
@@ -43618,9 +43641,8 @@ function _rshMtzCalcular(series, isins, minDias, sectorDe){
       });
       if(rs.length < minDias) continue;
       const hoy = rs[rs.length-1];
-      const prom = rs.reduce((s,v)=>s+v,0)/rs.length;
-      const sd = Math.sqrt(rs.reduce((s,v)=>s+(v-prom)*(v-prom),0)/rs.length) || 0;
-      const z = sd ? (hoy-prom)/sd : 0;
+      const _el = _rshEstLog(rs);
+      const prom = _el.prom, z = _el.z;
       const pct = Math.round(rs.filter(v=>v<hoy).length/rs.length*100);
 
       // Retornos log de cada pata, sobre los mismos días.
@@ -44044,14 +44066,15 @@ async function rshCargarSpread(){
     }
     const rs = pts.map(p=>p.r);
     const med = [...rs].sort((x,y)=>x-y)[Math.floor(rs.length/2)];
-    const prom = rs.reduce((s,v)=>s+v,0)/rs.length;
-    const sd = Math.sqrt(rs.reduce((s,v)=>s+(v-prom)*(v-prom),0)/rs.length) || 0;
+    const _el = _rshEstLog(rs);
+    const prom = _el.prom;                     // media geométrica, en precios
+    const sd = _el.sl;                         // desviación de ln(ratio)
     const hoy = rs[rs.length-1];
     const menores = rs.filter(v=>v < hoy).length;
     _rshSpr.datos = {
-      pts, med, prom, sd, hoy,
+      pts, med, prom, sd, hoy, ml: _el.ml, sl: _el.sl,
       pct: Math.round(menores/rs.length*100),
-      z: sd ? (hoy-prom)/sd : 0,
+      z: _el.z,
       min: Math.min(...rs), max: Math.max(...rs),
       // el resumen dice CUANDO fue el extremo, no solo cuanto
       fMin: pts.reduce((m,p)=> p.r < m.r ? p : m, pts[0]).f,
@@ -44075,9 +44098,9 @@ async function rshCargarSpread(){
 function _rshEscalaRatio(d){
   const rs = d.pts.map(p=>p.r);
   let lo = Math.min(...rs), hi = Math.max(...rs);
-  if(d.sd > 0){
-    lo = Math.min(lo, d.prom - 2.25*d.sd);
-    hi = Math.max(hi, d.prom + 2.25*d.sd);
+  if(d.sl > 0){
+    lo = Math.min(lo, _rshNivel(d, -2.25));
+    hi = Math.max(hi, _rshNivel(d,  2.25));
   }
   const pad = (hi-lo)*0.06 || Math.abs(hi)*0.02 || 1;
   return { lo: lo - pad, hi: hi + pad };
@@ -44094,15 +44117,15 @@ function _rshSpreadSvg(d, W, H){
   let o = '';
   // BANDAS DE ±1σ Y ±2σ (Sergio, 06-nov). La de 2σ va mas tenue: lo que
   // importa es ver de un golpe cuando la linea se salio de la zona normal.
-  if(d.sd > 0){
+  if(d.sl > 0){
     [[2,'.055'],[1,'.11']].forEach(([k,op])=>{
-      const ya = Y(d.prom + k*d.sd), yb = Y(d.prom - k*d.sd);
+      const ya = Y(_rshNivel(d, k)), yb = Y(_rshNivel(d, -k));
       o += `<rect x="${ML}" y="${Math.min(ya,yb).toFixed(1)}" width="${w}"
               height="${Math.abs(yb-ya).toFixed(1)}"
               fill="var(--purple,#a855f7)" opacity="${op}"/>`;
     });
     [[2,'2σ'],[1,'1σ'],[-1,'-1σ'],[-2,'-2σ']].forEach(([k,et])=>{
-      const y = Y(d.prom + k*d.sd);
+      const y = Y(_rshNivel(d, k));
       if(y < MT || y > MT+h) return;
       o += `<line x1="${ML}" y1="${y.toFixed(1)}" x2="${ML+w}" y2="${y.toFixed(1)}"
               stroke="var(--purple,#a855f7)" stroke-width="1"
@@ -44174,15 +44197,15 @@ function _rshHistoSvg(d, W, H){
     o += `<rect x="${ML}" y="${Math.min(ya,yb).toFixed(1)}" width="${(X(c)-ML).toFixed(1)}"
             height="${alto.toFixed(1)}" fill="#64748b" opacity=".55"/>`;
   });
-  // la normal con la media y la desviacion de la muestra
-  if(d.sd > 0){
-    const dens = v => Math.exp(-((v-d.prom)*(v-d.prom))/(2*d.sd*d.sd));
+  // la normal de ln(ratio), dibujada sobre el eje del ratio (lognormal)
+  if(d.sl > 0){
+    const dens = v => v > 0 ? Math.exp(-((Math.log(v)-d.ml)*(Math.log(v)-d.ml))/(2*d.sl*d.sl)) / v : 0;
     const picoBarra = maxC;
     const pts = [];
     for(let k=0;k<=80;k++){
       const v = lo + (hi-lo)*k/80;
       // la normal se escala al conteo esperado del bin mas alto posible
-      const esperado = dens(v) * rs.length * paso / (d.sd*Math.sqrt(2*Math.PI));
+      const esperado = dens(v) * rs.length * paso / (d.sl*Math.sqrt(2*Math.PI));
       pts.push(`${(ML + Math.min(1.25, esperado/picoBarra)*w).toFixed(1)},${Y(v).toFixed(1)}`);
     }
     o += `<polyline points="${pts.join(' ')}" fill="none" stroke="#f59e0b"
@@ -44267,12 +44290,12 @@ function _rshResumenHtml(d){
   const off = d.hoy - d.prom;
   const fil = [
     ['Último',          _rshFmtR(d.hoy),  ''],
-    ['Media',           _rshFmtR(d.prom), ''],
+    ['Media (geométrica)', _rshFmtR(d.prom), ''],
     ['Contra la media', (off>=0?'+':'') + _rshFmtR(off)
        + (d.prom ? ` (${(off/d.prom*100).toFixed(1)}%)` : ''), col],
     ['Mediana',         _rshFmtR(d.med),  ''],
-    ['Desviación',      _rshFmtR(d.sd),   ''],
-    ['σ desde la media',(d.z>=0?'+':'') + d.z.toFixed(2), col],
+    ['Desviación (1σ)', '±' + ((Math.exp(d.sl||0)-1)*100).toFixed(1) + '%', ''],
+    ['σ desde la media · log',(d.z>=0?'+':'') + d.z.toFixed(2), col],
     ['Percentil',       d.pct + '%',      ''],
     ['Máximo',          _rshFmtR(d.max) + ' · ' + esc0(d.fMax), ''],
     ['Mínimo',          _rshFmtR(d.min) + ' · ' + esc0(d.fMin), ''],
@@ -47024,7 +47047,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-23 14:47 UTC · v471';
+const BUILD_ID = '2026-12-23 15:02 UTC · v472';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
