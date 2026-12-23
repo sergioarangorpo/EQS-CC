@@ -22655,6 +22655,127 @@ async function descargarPlanillaBO(clientes){
   }catch(e){ console.warn('No se pudo registrar la planilla:', e.message); }
 }
 
+// =====================================================================
+// EL RESUMEN EN EL CUERPO DE LOS CORREOS AL BACK OFFICE (Sergio, 23-dic)
+// ---------------------------------------------------------------------
+// *"cuando quiero ver rápido lo que se está enviando en planilla me toca
+//  abrir los adjuntos. ¿Es posible que agreguemos un resumen corto?"*
+// Y sin tocar el .py del PC: Migue está de vacaciones.
+//
+// El cuerpo lo arma `correo_planilla.py`, que solo recibe del app el campo
+// `lineas` y lo escribe TAL CUAL:   f" Son {lineas} linea(s)."
+// Por ese campo viaja el resumen. El app manda
+//     "28 en total. Resumen:</p> …tablas… <p>El detalle va en el adjunto, que trae 28"
+// y el correo queda
+//     "Son 28 en total. Resumen:" · tablas · "El detalle va en el adjunto,
+//      que trae 28 linea(s)."
+// El resumen sale de las MISMAS filas con las que se arma el adjunto: no
+// pueden decir cosas distintas. Si algún día se reescribe el .py, este
+// campo hay que respetarlo o pasar el resumen por uno propio.
+// =====================================================================
+const _ceEsc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const _ceNum = (n, d) => (Number(n)||0).toLocaleString('es-CO', { minimumFractionDigits:d||0, maximumFractionDigits:d||0 });
+function _ceFecha(v){
+  if(!v) return '';
+  if(typeof v.getFullYear === 'function' && !isNaN(v))
+    return String(v.getDate()).padStart(2,'0') + '/' + String(v.getMonth()+1).padStart(2,'0') + '/' + v.getFullYear();
+  const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(v);
+}
+// Tabla sobria, pensada para Outlook: todo en estilos de celda.
+// cols: [['Título','l'|'r'|'c'], …]   filas: arreglos de celdas ya formateadas
+// total: una fila más, en negrilla.
+function _ceTabla(titulo, cols, filas, total){
+  const td = 'border:1px solid #BFBFBF;padding:3px 8px;font-family:Calibri,sans-serif;font-size:10pt;';
+  const al = a => a === 'r' ? 'text-align:right;' : a === 'c' ? 'text-align:center;' : 'text-align:left;';
+  const fila = (cel, extra) => '<tr>' + cel.map((c,i)=>
+    `<td style="${td}${al(cols[i][1])}${extra||''}white-space:nowrap;">${c === '' || c == null ? '&nbsp;' : c}</td>`).join('') + '</tr>';
+  return `<p style="font-family:Calibri,sans-serif;font-size:11pt;margin:12px 0 4px;"><b>${_ceEsc(titulo)}</b></p>` +
+    '<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;">' +
+    '<tr>' + cols.map(c=>`<td style="${td}${al(c[1])}background:#F2F2F2;font-weight:bold;white-space:nowrap;">${_ceEsc(c[0])}</td>`).join('') + '</tr>' +
+    filas.map(f=>fila(f)).join('') +
+    (total ? fila(total, 'font-weight:bold;background:#F9F9F9;') : '') +
+    '</table>';
+}
+// Lo que va en el campo `lineas` del pedido.
+function _ceLineas(n, html){
+  if(!html) return n;
+  return `${n} en total. Resumen:</p>${html}` +
+         `<p style="font-family:Calibri,sans-serif;font-size:11pt;">El detalle completo va en el adjunto, que trae ${n}`;
+}
+const _ceAgrupar = (filas, clave) => { const m = new Map();
+  filas.forEach(f=>{ const k = clave(f); if(!m.has(k)) m.set(k, []); m.get(k).push(f); }); return m; };
+
+// ---- Planilla RVI / RFI ----
+function resumenCorreoPlanillaBO(filas){
+  try{
+    const buenas = (filas||[]).filter(f => f && !f._esError);
+    const rvi = buenas.filter(f => f['TIPO OP'] !== 'RFI' && f._pata === 'cliente');
+    const nuestras = buenas.filter(f => f['TIPO OP'] !== 'RFI' && f._pata !== 'cliente');
+    // En RFI la pata del cliente es la que NO es contra la casa.
+    const rfi = buenas.filter(f => f['TIPO OP'] === 'RFI' &&
+                  !(typeof _rfiEsInterna === 'function' && _rfiEsInterna(f['CLIENTE'])));
+    if(!rvi.length && !rfi.length) return '';
+    const S = (a, k) => a.reduce((t,f)=>t + (Number(f[k])||0), 0);
+    const ladoRVI = f => /^s/i.test(String(f._lado||'')) ? 'Venta' : 'Compra';
+    const ladoRFI = f => f['PP B/S'] === 'VENTA' ? 'Compra' : 'Venta';   // PP vende = el cliente compra
+    let h = '';
+    const res = [];
+    _ceAgrupar(rvi, f=>f['CLIENTE']).forEach((fs, cli)=>
+      res.push([_ceEsc(cli), 'RVI', fs.length, _ceNum(S(fs,'GROSS AMOUNT'),2), _ceNum(S(fs,'COST'),2)]));
+    _ceAgrupar(rfi, f=>f._cliente || f['CLIENTE']).forEach((fs, cli)=>
+      res.push([_ceEsc(cli), 'RFI', fs.length, _ceNum(S(fs,'GROSS AMOUNT'),2), '—']));
+    h += _ceTabla('Por cliente', [['Cliente','l'],['Mercado','c'],['Operaciones','r'],['Bruto USD','r'],['Comisión USD','r']],
+      res, ['Total', '', rvi.length + rfi.length, _ceNum(S(rvi,'GROSS AMOUNT') + S(rfi,'GROSS AMOUNT'),2), _ceNum(S(rvi,'COST'),2)]);
+    if(nuestras.length){
+      const br = [];
+      _ceAgrupar(nuestras, f=>f['CLIENTE']).forEach((fs, b)=> br.push([_ceEsc(b), fs.length, _ceNum(S(fs,'GROSS AMOUNT'),2)]));
+      h += _ceTabla('Nuestra pata, por broker', [['Broker','l'],['Líneas','r'],['Bruto USD','r']], br);
+    }
+    if(rvi.length)
+      h += _ceTabla('Detalle RVI', [['Cliente','l'],['Portafolio','l'],['Lado','c'],['Especie','l'],['Cantidad','r'],['Precio','r'],['Bruto USD','r'],['Comisión','r'],['Cumple','c']],
+        rvi.map(f=>[_ceEsc(f['CLIENTE']), _ceEsc(f['PORTFOLIO']), ladoRVI(f), _ceEsc(f['NEMO']), _ceNum(f['VLR/NM']),
+                    _ceNum(f['PL'],4), _ceNum(f['GROSS AMOUNT'],2), _ceNum(f['COST'],2), _ceFecha(f['SD'])]));
+    if(rfi.length)
+      h += _ceTabla('Detalle RFI', [['Bono','l'],['Cliente','l'],['Lado','c'],['Nominal','r'],['Precio','r'],['Total USD','r'],['Cumple','c']],
+        rfi.map(f=>[_ceEsc(f['NEMO']), _ceEsc(f._cliente || f['CLIENTE']), ladoRFI(f), _ceNum(f['VLR/NM']),
+                    _ceNum(f['PL'],4), _ceNum(f['NET AMOUNT'],2), _ceFecha(f['SD'])]));
+    return h;
+  }catch(e){ console.warn('resumen del correo RVI/RFI:', e.message); return ''; }
+}
+
+// ---- Planilla FX ----
+function resumenCorreoPlanillaFX(filas){
+  try{
+    if(!(filas||[]).length) return '';
+    const S = (a, lado) => a.filter(f=>!lado || f.lado === lado).reduce((t,f)=>t + (Number(f.usd)||0), 0);
+    const res = [];
+    _ceAgrupar(filas, f=>f.cliente).forEach((fs, cli)=>
+      res.push([_ceEsc(cli), fs.length, _ceNum(S(fs,'BUY'),2), _ceNum(S(fs,'SELL'),2)]));
+    return _ceTabla('Por cliente', [['Cliente','l'],['Operaciones','r'],['USD compra','r'],['USD venta','r']],
+        res, ['Total', filas.length, _ceNum(S(filas,'BUY'),2), _ceNum(S(filas,'SELL'),2)]) +
+      _ceTabla('Detalle', [['Cliente','l'],['Lado','c'],['USD','r'],['Tasa','r'],['Pesos','r'],['T+','c'],['Cumple','c']],
+        filas.map(f=>[_ceEsc(f.cliente), f.lado === 'BUY' ? 'Compra' : 'Venta', _ceNum(f.usd,2), _ceNum(f.tasa,2),
+                      _ceNum(f.cop,0), f.tmas == null ? '' : f.tmas, _ceFecha(f.vd)]));
+  }catch(e){ console.warn('resumen del correo FX:', e.message); return ''; }
+}
+
+// ---- Comisiones FX: esta sí lleva la utilidad y el reparto ----
+function resumenCorreoComisionesFX(filas){
+  try{
+    if(!(filas||[]).length) return '';
+    const S = (a, k) => a.reduce((t,f)=>t + (Number(f[k])||0), 0);
+    const res = [];
+    _ceAgrupar(filas, f=>f.cliente).forEach((fs, cli)=>
+      res.push([_ceEsc(cli), fs.length, _ceNum(S(fs,'monto'),2), _ceNum(S(fs,'utilidad')), _ceNum(S(fs,'comEqs')), _ceNum(S(fs,'comMesa'))]));
+    return _ceTabla('Por cliente (pesos)', [['Cliente','l'],['Operaciones','r'],['USD','r'],['Utilidad','r'],['EQS','r'],['Mesa de Divisas','r']],
+        res, ['Total', filas.length, _ceNum(S(filas,'monto'),2), _ceNum(S(filas,'utilidad')), _ceNum(S(filas,'comEqs')), _ceNum(S(filas,'comMesa'))]) +
+      _ceTabla('Detalle', [['Cliente','l'],['Lado','c'],['USD','r'],['Tasa cliente','r'],['Tasa mesa','r'],['Modelo','c'],['Utilidad','r'],['EQS','r'],['Mesa de Divisas','r']],
+        filas.map(f=>[_ceEsc(f.cliente), f.lado === 'COMPRA' ? 'Compra' : 'Venta', _ceNum(f.monto,2), _ceNum(f.tasaCli,2),
+                      f.tasaMesa ? _ceNum(f.tasaMesa,2) : '', _ceEsc(f.modelo), _ceNum(f.utilidad), _ceNum(f.comEqs), _ceNum(f.comMesa)]));
+  }catch(e){ console.warn('resumen del correo Comisiones FX:', e.message); return ''; }
+}
+
 // Abre el borrador al BO con la planilla de RVI/RFI adjunta.
 // OJO: esto NO registra en cargas_cor. El badge de versión significa "generaste
 // el archivo", y ese significado lo tiene desde el 07-sep; mandarlo por correo
@@ -22672,7 +22793,7 @@ async function correoPlanillaBO(btn){
       tipo: 'rvi',
       nombre_archivo: _nombrePlanillaBO(),
       archivo_b64: await _aBase64(await wb.xlsx.writeBuffer()),
-      lineas: filas.length,
+      lineas: _ceLineas(filas.length, resumenCorreoPlanillaBO(filas)),
       clientes: clientes.length,
     });
   }catch(e){ alert('No se pudo armar la planilla: ' + e.message); }
@@ -22986,7 +23107,7 @@ async function correoPlanillaFX(btn){
       tipo: 'fx',
       nombre_archivo: _fxNombrePlanilla(),
       archivo_b64: await _aBase64(await wb.xlsx.writeBuffer()),
-      lineas: filas.length,
+      lineas: _ceLineas(filas.length, resumenCorreoPlanillaFX(filas)),
     });
   }catch(e){ alert('No se pudo armar la planilla: ' + e.message); }
 }
@@ -23227,7 +23348,7 @@ async function correoComisionesFX(btn){
       tipo: 'comisiones_fx',
       nombre_archivo: r.nombre,
       archivo_b64: await _aBase64(r.buf),
-      lineas: r.filas.length,
+      lineas: _ceLineas(r.filas.length, resumenCorreoComisionesFX(r.filas)),
     });
     if(ok) await _registrarComisionesFX(r.filas);
   }catch(e){ alert('No se pudo armar las comisiones: ' + e.message); }
@@ -46903,7 +47024,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-23 10:17 UTC · v470';
+const BUILD_ID = '2026-12-23 14:47 UTC · v471';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
