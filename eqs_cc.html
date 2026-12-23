@@ -8495,6 +8495,13 @@ const _instruccionLeida = []; // Instruction que no era exacto y se leyó igual:
 const _insEsc = t => String(t==null?'':t).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const _insLim = t => String(t||'').toUpperCase().normalize('NFD').replace(/[^A-Z0-9]/g,'');
 const _insCol = t => _insLim(t).replace(/(.)\1+/g, '$1');
+// El cliente de una orden en cuenta provisional, SIN efectos: no anota avisos.
+// Lo usa el Dashboard para la línea de EMSX (Sergio, 23-dic).
+function _clienteProvisional(notes){
+  const p = normalizarGrupo(String(notes||'').trim());
+  if(p && typeof clientesDB !== 'undefined' && clientesDB[p]) return p;
+  return _clienteDeInstruccion(notes);
+}
 function _clienteDeInstruccion(notes){
   const n = _insCol(notes);
   if(n.length < 4 || typeof clientesDB === 'undefined') return '';
@@ -23900,7 +23907,17 @@ function _dashDatos(){
     // firma y el Account es una sub-cuenta de PROTECCIÓN, es PROTECCIÓN.
     const _accProt = !row.originate_trader_firm && typeof PROTECCION_SUBCUENTAS !== 'undefined' &&
                      !!PROTECCION_SUBCUENTAS[String(row.account || '').trim()];
-    const cli = _accProt ? 'PROTECCION' : _dashClave(row.originate_trader_firm || row.account || '');
+    // EMSX EN CUENTA PROVISIONAL (Sergio, 23-dic): *"TEST no debe vivir ahí,
+    // vive la asignación de TEST"*. La venta de EXITO de ALIANZA VALORES
+    // llegó a EMSX con Account TEST e Instructions ALIANZA. Fidessa ya la
+    // tenía como ALIANZA VALORES, pero acá la llave era "TEST": no cruzaba
+    // contra Trades y la MISMA venta salía dos veces, una como TEST. Manda
+    // el Instruction, igual que en Fidessa.
+    let _cliEmsx = row.originate_trader_firm || row.account || '';
+    if(CUENTAS_PROVISIONALES.includes(String(_cliEmsx).trim().toUpperCase())){
+      _cliEmsx = _clienteProvisional(row.instructions) || _cliEmsx;
+    }
+    const cli = _accProt ? 'PROTECCION' : _dashClave(_cliEmsx);
     if(!cli) return;
     const esp = nemoCanonico(row.ticker, 'emsx');
     const lado = String(row.side||'').toUpperCase().startsWith('B') ? 'Compra' : 'Venta';
@@ -47103,7 +47120,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-23 18:50 UTC · v473';
+const BUILD_ID = '2026-12-23 19:00 UTC · v474';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
