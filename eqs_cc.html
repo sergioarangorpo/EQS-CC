@@ -16068,7 +16068,8 @@ function bolsaLeer(filas){
   const col = nom => h.findIndex(x => x === nom);
   const c = { folio: col('FOLIO'), esp: col('INSTRUMENTO'), cv: col('C/V'), q: col('CANTIDAD'), px: col('PRECIO'),
               com: col('COMISIÓN') >= 0 ? col('COMISIÓN') : col('COMISION'), dec: col('CTA. DECEVAL'),
-              doc: col('# DOCUMENTO'), est: col('ESTADO'), fecha: col('FECHA') };
+              doc: col('# DOCUMENTO'), est: col('ESTADO'), fecha: col('FECHA'),
+              usr: col('USUARIO BOLSA'), dv: col('DIGITO CHEQUEO') };
   if(c.folio < 0 || c.q < 0 || c.dec < 0) throw new Error('no reconozco el archivo: faltan las columnas Folio, Cantidad o Cta. Deceval');
   const out = [];
   filas.slice(1).forEach(r=>{
@@ -16082,6 +16083,7 @@ function bolsaLeer(filas){
       precio: Number(limpia(r[c.px]).replace(/,/g,'')) || 0,
       comPct: Number(limpia(r[c.com]).replace(/,/g,'')) || 0,
       deceval: limpia(r[c.dec]), documento: limpia(r[c.doc]), estado: limpia(r[c.est]),
+      usuario: c.usr >= 0 ? limpia(r[c.usr]) : '', dv: c.dv >= 0 ? limpia(r[c.dv]) : '',
       fecha: f ? `${f[3]}-${f[2]}-${f[1]}` : '',
     });
   });
@@ -16225,10 +16227,23 @@ function bolsaArqueoCalcular(bolsa, reportados, corDelDia){
       porFolio.push(o);
     });
   });
+  // LO QUE COMPLEMENTÓ OTRO USUARIO DE BOLSA NO ES DIFERENCIA (Sergio, 23-dic)
+  // -------------------------------------------------------------------
+  // El archivo de bolsa trae TODO lo de la firma. El 23-dic venían 3 líneas
+  // del usuario 2X00290X02 (deceval 1805402), que no son de esta mesa: la
+  // pantalla salió en rojo y no decía por qué. "Nuestro" usuario es el que
+  // complementó lo que SÍ se reconoció como cliente reportado. Una línea sin
+  // cliente y de OTRO usuario se muestra aparte, como información. Si es de
+  // nuestro usuario, sigue siendo diferencia: la subimos y no se reportó.
+  const _cuentaUsr = {};
+  bolsa.forEach(b => { if(b.cliente && b.usuario) _cuentaUsr[b.usuario] = (_cuentaUsr[b.usuario] || 0) + 1; });
+  const usuarioMesa = Object.keys(_cuentaUsr).sort((x,y)=> _cuentaUsr[y] - _cuentaUsr[x])[0] || '';
+  const otrosUsuarios = usuarioMesa ? sinCliente.filter(b => b.usuario && b.usuario !== usuarioMesa) : [];
+  if(otrosUsuarios.length){ const _o = new Set(otrosUsuarios); for(let i = sinCliente.length - 1; i >= 0; i--) if(_o.has(sinCliente[i])) sinCliente.splice(i, 1); }
   const noComplementadas = bolsa.filter(b => b.estado && !/complementad/i.test(b.estado));
   const clientesOk = clientes.filter(c => porCliente.filter(a => a.cliente === c).every(a => !a.problemas.length) &&
                                           porFolio.filter(o => o.cliente === c).every(o => !o.problemas.length));
-  return { porCliente, porFolio, sinCliente, noComplementadas, clientesOk, clientes, notasPortafolio,
+  return { porCliente, porFolio, sinCliente, noComplementadas, clientesOk, clientes, notasPortafolio, otrosUsuarios, usuarioMesa,
            ok: porCliente.every(a => !a.problemas.length) && porFolio.every(o => !o.problemas.length) && !sinCliente.length && !noComplementadas.length };
 }
 
@@ -16274,6 +16289,36 @@ async function bolsaArquear(files){
   }finally{ if(inp) inp.value = ''; }
 }
 
+// El detalle línea por línea de lo que la bolsa trae y aquí no cuadra: con
+// folio, precio, deceval, NIT y usuario, para saber de quién es sin tener
+// que abrir el archivo (Sergio, 23-dic: "me sacó errores pero no veo cuáles").
+function _bolsaTablaLineas(lineas, titulo, color, conEstado){
+  const n = v => (Number(v) || 0).toLocaleString('es-CO', { maximumFractionDigits:2 });
+  return `<div class="field-note" style="margin:14px 0 6px;font-weight:700;color:${color};">${_esc(titulo)}</div>
+    <table><thead><tr><th>Folio</th><th>Especie</th><th>Lado</th><th class="num">Cantidad</th><th class="num">Precio</th><th class="num">Comisión %</th>
+      <th>Deceval</th><th>Documento</th><th>Usuario bolsa</th>${conEstado ? '<th>Estado</th>' : ''}</tr></thead><tbody>` +
+    lineas.map(b => `<tr><td class="mono-id">${_esc(b.tcn)}</td><td class="mono-id">${_esc(b.especie)}</td><td>${b.lado}</td>
+      <td class="num">${n(b.cantidad)}</td><td class="num">${n(b.precio)}</td><td class="num">${n(b.comPct)}</td>
+      <td class="mono-id">${_esc(b.deceval)}</td><td class="mono-id">${_esc(b.documento)}${b.dv ? '-' + _esc(b.dv) : ''}</td>
+      <td class="mono-id">${_esc(b.usuario || '—')}</td>${conEstado ? `<td>${_esc(b.estado)}</td>` : ''}</tr>`).join('') + '</tbody></table>';
+}
+// Qué es exactamente lo que no cuadra, en palabras, para el aviso de arriba.
+function _bolsaQueNoCuadra(A){
+  const n = v => (Number(v) || 0).toLocaleString('es-CO', { maximumFractionDigits:2 });
+  const it = [];
+  A.porCliente.filter(a => a.problemas.length).forEach(a =>
+    it.push(`<b>${_esc(a.cliente)}</b> · ${_esc(a.especie)} ${a.lado}: ${_esc(a.problemas.join(' · '))}`));
+  A.porFolio.filter(o => o.problemas.length).forEach(o =>
+    it.push(`<b>${_esc(o.cliente)}</b> · ${o.nivel === 'folio' ? 'folio ' + _esc(o.folio) : 'portafolio'} · deceval ${_esc(o.deceval)} · ${_esc(o.especie)} ${o.lado}: ${_esc(o.problemas.join(' · '))}`));
+  A.sinCliente.forEach(b =>
+    it.push(`Sin cliente reportado: folio ${_esc(b.tcn)} · ${_esc(b.especie)} ${b.lado} ${n(b.cantidad)} a ${n(b.precio)} · deceval ${_esc(b.deceval)} · doc. ${_esc(b.documento)}`));
+  A.noComplementadas.forEach(b =>
+    it.push(`Sin complementar (${_esc(b.estado)}): folio ${_esc(b.tcn)} · ${_esc(b.especie)} ${b.lado} ${n(b.cantidad)} · deceval ${_esc(b.deceval)}`));
+  if(!it.length) return '';
+  const tope = 12, resto = it.length - tope;
+  return `<div style="margin-top:8px;font-size:12px;line-height:1.55;"><b>Qué no cuadra:</b><br>` +
+    it.slice(0, tope).map(x => '• ' + x).join('<br>') + (resto > 0 ? `<br>… y ${resto} más, abajo.` : '') + '</div>';
+}
 function bolsaRender(){
   const el = document.getElementById('bolsaBody'), A = _bolsa;
   if(!el || !A) return;
@@ -16281,11 +16326,18 @@ function bolsaRender(){
   const malC = A.porCliente.filter(a => a.problemas.length), malF = A.porFolio.filter(o => o.problemas.length);
   let h = A.ok
     ? `<div style="padding:14px 16px;border-radius:8px;background:rgba(34,197,94,.12);border:1px solid var(--buy);font-weight:700;color:var(--buy);">
-         ✓ Bolsa cuadra con lo reportado · ${fmtFechaCorta(A.fecha)} · ${A.n} líneas · ${A.clientes.length} cliente(s).</div>`
+         ✓ Bolsa cuadra con lo reportado · ${fmtFechaCorta(A.fecha)} · ${A.n} líneas · ${A.clientes.length} cliente(s)${A.otrosUsuarios && A.otrosUsuarios.length ? ` · ${A.otrosUsuarios.length} línea(s) de otro usuario de bolsa, aparte` : ''}.</div>`
     : `<div style="padding:14px 16px;border-radius:8px;background:rgba(239,68,68,.10);border:1px solid var(--sell);">
          <b style="color:var(--sell);">⚠ Hay diferencias entre bolsa y lo reportado</b> · ${fmtFechaCorta(A.fecha)} ·
          ${malC.length} por cliente · ${malF.length} por folio/portafolio · ${A.sinCliente.length} línea(s) de bolsa sin cliente reportado
-         ${A.noComplementadas.length ? ' · ' + A.noComplementadas.length + ' sin complementar' : ''}.</div>`;
+         ${A.noComplementadas.length ? ' · ' + A.noComplementadas.length + ' sin complementar' : ''}.
+         ${_bolsaQueNoCuadra(A)}</div>`;
+  // Lo de otro usuario de bolsa: informativo, y arriba para que se vea.
+  if(A.otrosUsuarios && A.otrosUsuarios.length) h += _bolsaTablaLineas(A.otrosUsuarios,
+    `Complementado por OTRO usuario de bolsa y sin cliente reportado (${A.otrosUsuarios.length} línea(s)) — no es de esta mesa y no cuenta como diferencia`, 'var(--muted,#94a3b8)');
+  // Lo que subimos nosotros y no tiene cliente reportado: es diferencia, y va arriba.
+  if(A.sinCliente.length) h += _bolsaTablaLineas(A.sinCliente,
+    `En bolsa con NUESTRO usuario y sin cliente reportado ese día (${A.sinCliente.length} línea(s))`, 'var(--sell)');
   if(A.marcados && A.marcados.length)
     h += `<div class="field-note" style="margin-top:8px;color:var(--buy);">Quedaron "en bolsa ✓": ${A.marcados.map(_esc).join(' · ')}.</div>`;
   h += `<div class="field-note" style="margin:14px 0 6px;font-weight:700;">1 · Por cliente, especie y lado</div>
@@ -16308,16 +16360,8 @@ function bolsaRender(){
   }
   if(A.notasPortafolio && A.notasPortafolio.length)
     h += `<div class="field-note" style="margin-top:8px;">${A.notasPortafolio.map(_esc).join('<br>')}</div>`;
-  if(A.sinCliente.length){
-    const g = {};
-    A.sinCliente.forEach(b => { const k = b.deceval + '|' + b.documento + '|' + b.especie + '|' + b.lado; (g[k] = g[k] || {...b, cantidad:0, lineas:0}); g[k].cantidad += b.cantidad; g[k].lineas++; });
-    h += `<div class="field-note" style="margin:14px 0 6px;font-weight:700;color:var(--warn,#f59e0b);">3 · En bolsa y sin cliente reportado ese día (${A.sinCliente.length} línea(s))</div>
-      <table><thead><tr><th>Deceval</th><th>Documento</th><th>Especie</th><th>Lado</th><th class="num">Cantidad</th><th class="num">Líneas</th></tr></thead><tbody>` +
-      Object.values(g).map(b => `<tr><td class="mono-id">${_esc(b.deceval)}</td><td class="mono-id">${_esc(b.documento)}</td><td class="mono-id">${_esc(b.especie)}</td><td>${b.lado}</td><td class="num">${n(b.cantidad)}</td><td class="num">${b.lineas}</td></tr>`).join('') +
-      '</tbody></table>';
-  }
   if(A.noComplementadas.length)
-    h += `<div class="field-note" style="margin-top:10px;color:var(--sell);">${A.noComplementadas.length} línea(s) en bolsa sin estado "Complementada": ${[...new Set(A.noComplementadas.map(b=>b.estado))].map(_esc).join(', ')}.</div>`;
+    h += _bolsaTablaLineas(A.noComplementadas, `En bolsa SIN complementar (${A.noComplementadas.length} línea(s))`, 'var(--sell)', true);
   el.innerHTML = h;
 }
 
@@ -17266,6 +17310,97 @@ function procesarFidessa(){
     const k = nemoCanonico(r.ticker||r.nombre_completo||'','emsx')+'|'+String(r.account||'').trim();
     if(!emsxProt[k]) emsxProt[k]={instructions:String(r.instructions||'').trim(), trader:inicialesTrader(r.originate_trader||r.originating_trader), lado:_ladoEmsx(r)};
   });
+  // =====================================================================
+  // EL NÚMERO DE ORDEN ES DE LA ORDEN, NO DE LA ESPECIE (Sergio, 23-dic)
+  // ---------------------------------------------------------------------
+  // *"El deber ser es esa asociación SIEMPRE: folio -> línea de Trades (Parent
+  //  Order ID) -> línea de EMSX -> número de orden."*
+  //
+  // El 23-dic PROTECCIÓN mandó DOS órdenes de GRUPOARGOS y DOS de PFGRUPOARG
+  // al mismo portafolio (VOL-GARGOS), cada una con su ORD_NUM. El índice de
+  // arriba es por (especie|portafolio) y se queda con UNA: los 5.579 de
+  // GRUPOARGOS salieron con el número de la orden de 8.486, y los 4.690 de
+  // PFGRUPOARG con el de la de 7.452.
+  //
+  // El folio ya sabe su orden de Fidessa (Parent Order ID). Lo que falta es
+  // amarrar esa orden con SU línea de EMSX, y entre Bloomberg y Fidessa no
+  // hay un identificador común. Se amarra, en este orden:
+  //   0) lo vinculado a mano, y el Notes numérico (que YA es el ORD_NUM);
+  //   1) mismo lado y misma cantidad TOTAL de la orden (no la del folio: una
+  //      orden de 7.452 puede traer 14 folios);
+  //   2) si dos órdenes tienen la misma cantidad, el precio promedio;
+  //   3) si queda una orden y una línea del mismo lado, son pareja.
+  // Lo que no se pueda amarrar queda SIN número y se avisa: no se adivina.
+  //
+  // Solo actúa cuando la llave tiene MÁS DE UN número distinto. Con uno solo
+  // —casi todos los días— todo sigue exactamente como estaba.
+  // =====================================================================
+  const _emsxProtFilas = {};
+  (_emsxCBCache||[]).forEach(r=>{
+    const k = nemoCanonico(r.ticker||r.nombre_completo||'','emsx')+'|'+String(r.account||'').trim();
+    (_emsxProtFilas[k] = _emsxProtFilas[k] || []).push(r);
+  });
+  const _emsxProtDeOrden = {};      // oid de Fidessa -> fila de EMSX
+  const _emsxProtVarias = {};       // llave -> [números] cuando hay más de uno
+  const _instrDe = r => String(r.instructions||'').trim();
+  Object.keys(_emsxProtFilas).forEach(k=>{
+    const E = _emsxProtFilas[k];
+    const nums = [...new Set(E.map(_instrDe).filter(Boolean))];
+    if(nums.length < 2) return;
+    const corte = k.lastIndexOf('|'), esp = k.slice(0, corte), acc = k.slice(corte + 1);
+    if(typeof PROTECCION_SUBCUENTAS === 'undefined' || !PROTECCION_SUBCUENTAS[acc]) return;
+    _emsxProtVarias[k] = nums;
+    const T = Object.keys(_fidessaTradesRaw||{}).filter(oid=>{
+      const t = _fidessaTradesRaw[oid];
+      if(normalizarGrupo(t.grupo) !== 'PROTECCION' || nemoCanonico(t.security,'fidessa') !== esp) return false;
+      const n = String(t.notes||'').trim();
+      return n === acc || (/^\d+$/.test(n) && E.some(e=>_instrDe(e) === n));
+    });
+    const libreE = new Set(E), libreT = new Set(T);
+    const casar = (oid, e)=>{ _emsxProtDeOrden[oid] = e; libreE.delete(e); libreT.delete(oid); };
+    const q = oid => Number(_fidessaTradesRaw[oid].qtyDone)||0, px = oid => Number(_fidessaTradesRaw[oid].avgPx)||0;
+    const lado = oid => _fidessaTradesRaw[oid].lado;
+    const mismoPx = (a, b) => a > 0 && b > 0 && Math.abs(a - b) <= 0.0001 * Math.max(a, b);
+    // 0) a mano, y el Notes que ya es el número
+    T.forEach(oid=>{
+      const man = [...libreE].find(e => typeof _vinculosEmsxFidessa !== 'undefined' && _vinculosEmsxFidessa[e.id] === oid);
+      if(man) return casar(oid, man);
+      const n = String(_fidessaTradesRaw[oid].notes||'').trim();
+      if(/^\d+$/.test(n)){ const e = [...libreE].find(x=>_instrDe(x) === n); if(e) casar(oid, e); }
+    });
+    // 1) lado + cantidad total, únicos por los dos lados
+    [...libreT].forEach(oid=>{
+      if(!libreT.has(oid) || !q(oid)) return;
+      const es = [...libreE].filter(e=>_ladoEmsx(e) === lado(oid) && (Number(e.filled)||0) === q(oid));
+      const ts = [...libreT].filter(o=>lado(o) === lado(oid) && q(o) === q(oid));
+      if(es.length === 1 && ts.length === 1) casar(oid, es[0]);
+    });
+    // 2) misma cantidad en varias: desempata el precio promedio
+    [...libreT].forEach(oid=>{
+      if(!libreT.has(oid) || !q(oid)) return;
+      const es = [...libreE].filter(e=>_ladoEmsx(e) === lado(oid) && (Number(e.filled)||0) === q(oid) && mismoPx(Number(e.avg_price)||0, px(oid)));
+      const ts = [...libreT].filter(o=>lado(o) === lado(oid) && q(o) === q(oid) && mismoPx(px(o), px(oid)));
+      if(es.length === 1 && ts.length === 1) casar(oid, es[0]);
+    });
+    // 3) una orden y una línea del mismo lado: son pareja (orden a medio ejecutar)
+    ['Compra','Venta'].forEach(l=>{
+      const ts = [...libreT].filter(o=>lado(o) === l), es = [...libreE].filter(e=>_ladoEmsx(e) === l);
+      if(ts.length === 1 && es.length === 1) casar(ts[0], es[0]);
+    });
+  });
+  // La línea de EMSX de un folio de PROTECCIÓN. Con un solo número en la
+  // llave devuelve lo de siempre; con varios, la de SU orden o nada.
+  const _protSinNumero = [];
+  const _emsxProtDe = (especie, port, oid)=>{
+    const k = especie + '|' + port;
+    if(!_emsxProtVarias[k]) return emsxProt[k] || null;
+    const e = oid ? _emsxProtDeOrden[String(oid)] : null;
+    if(e) return { instructions:_instrDe(e), trader:inicialesTrader(e.originate_trader||e.originating_trader), lado:_ladoEmsx(e) };
+    const av = `${especie} · ${port} (órdenes ${_emsxProtVarias[k].join(' y ')})`;
+    if(!_protSinNumero.includes(av)) _protSinNumero.push(av);
+    return { instructions:'', trader:(emsxProt[k]||{}).trader || '', lado:(emsxProt[k]||{}).lado || '' };
+  };
+  window._diagOrdNumProt = { varias:_emsxProtVarias, porOrden:Object.fromEntries(Object.entries(_emsxProtDeOrden).map(([o,e])=>[o,_instrDe(e)])), sinNumero:_protSinNumero };
   // Respaldo sin EMSX, sacado del PROPIO archivo de folios (no de Trades: el
   // Trades puede no traer la orden — es lo ejecutado, y una orden puede haber
   // quedado fuera del export — y su Notes para PROTECCIÓN es el ORD_NUM
@@ -17421,7 +17556,7 @@ function procesarFidessa(){
     const especie = nemoCanonico(f.instrument,'fidessa');
     const portafolio = _portProtDeFolio(f);
     const notesNum = /^\d+$/.test(String(f.notes||'').trim()) ? String(f.notes).trim() : '';
-    const em = emsxProt[especie+'|'+portafolio] || null;
+    let em = emsxProt[especie+'|'+portafolio] || null;
     _fracProt[f.tcn] = (_fracProt[f.tcn]||0)+1;
     // Enlace con la orden de Fidessa Trades. Las filas de distribución no traen
     // Parent Order ID, así que la conciliación las daba por inexistentes y
@@ -17441,6 +17576,8 @@ function procesarFidessa(){
       });
       if(cand.length===1) _poidProt = cand[0];
     }
+    // El número de orden es el de SU orden (Parent Order ID), no el de la especie.
+    em = _emsxProtDe(especie, portafolio, _poidProt);
     return {
       id: nextId++, cliente:'PROTECCION', especie,
       // Lado de la ORDEN (Trades/EMSX), nunca el del folio.
@@ -17474,7 +17611,7 @@ function procesarFidessa(){
       const port = String(t.notes || '').trim();
       if(!PROTECCION_SUBCUENTAS[port]) continue;
       if(_tcnProt.has(String(f.folio) + '|' + f.especie)) continue;
-      const em = emsxProt[f.especie + '|' + port] || null;
+      const em = _emsxProtDe(f.especie, port, f.ordenAsignada);
       nuevosFolios[i] = { ...f, origen:'proteccion-directo', viaRobot:true,
         portafolio: port, lado: t.lado, ladoIncierto: false,
         ordNum: (em ? em.instructions : '') || f.ordNum || '',
@@ -17546,6 +17683,10 @@ function procesarFidessa(){
       `Agregar a la base</button></span>`;
   }
 
+  if(typeof window._diagOrdNumProt !== 'undefined' && window._diagOrdNumProt && window._diagOrdNumProt.sinNumero.length){
+    const el = document.getElementById('fidessaStatus');
+    if(el) el.innerHTML += ` <span style="color:var(--amber,#f59e0b);">⚠ PROTECCIÓN: hay dos órdenes del mismo papel al mismo portafolio y no pude saber cuál folio es de cuál: <b>${window._diagOrdNumProt.sinNumero.map(x=>_insEsc(x)).join(' · ')}</b>. Esos folios quedan SIN número de orden: asígnalo a mano antes de reportar.</span>`;
+  }
   if(_instruccionLeida.length){
     const el = document.getElementById('fidessaStatus');
     if(el) el.innerHTML += ` <span style="color:var(--muted,#94a3b8);">ℹ TEST: el Instruction no era exacto y se leyó así: <b>${_instruccionLeida.map(x=>_insEsc(x)).join(' · ')}</b>.</span>`;
@@ -47247,7 +47388,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-23 20:55 UTC · v476';
+const BUILD_ID = '2026-12-23 21:40 UTC · v477';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
