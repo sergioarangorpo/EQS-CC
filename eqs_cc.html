@@ -994,6 +994,23 @@
               <option value="SAR">SAR</option>
               <option value="MIG">MIG</option>
             </select>
+            <!-- RVL A NOMBRE DE (Sergio, 28-dic). El trader de una fila de RVL
+                 era SIEMPRE el dueño del cliente. Con JAJ en vacaciones, lo
+                 que Sergio opera de MLI, Citi o Alianza seguía cayéndole a
+                 JAJ. En 2026 la comisión es de quien OPERA, y este menú lo
+                 dice. Solo RVL: RVI y RFI tienen su propio reparto, y el FX
+                 su propio menú. Desde 2027 manda el dueño y esto no aplica. -->
+            <label class="field-note" style="font-size:11px;" for="planillaTraderRVL" id="planillaTraderRVLLabel"
+                   title="A nombre de quién salen las comisiones de RVL en la planilla. Lo normal es el dueño del cliente.">RVL a nombre de</label>
+            <select id="planillaTraderRVL" onchange="guardarTraderRVL(this.value)"
+                    title="A nombre de quién salen las comisiones de RVL en la planilla. Se guarda en este navegador. No aplica a operaciones de 2027 en adelante."
+                    style="font-size:12px;padding:5px 9px;
+                           background:var(--bg-2,#161b26);color:var(--text-1,#e5e7eb);
+                           border:1px solid var(--border,#232938);border-radius:6px;">
+              <option value="">Dueño del cliente</option>
+              <option value="SAR">SAR</option>
+              <option value="JAJ">JAJ</option>
+            </select>
             <label class="field-note" style="font-size:11px;">USDCOP</label>
             <input type="text" id="planillaTRM"
                    style="width:110px;font-size:12px;padding:5px 9px;
@@ -25019,6 +25036,59 @@ async function guardarTraderFX(v){
 function pintarTraderFX(){
   const sel = document.getElementById('planillaTraderFX');
   if(sel) sel.value = traderFXPlanilla();
+  pintarTraderRVL();
+}
+
+// RVL A NOMBRE DE (Sergio, 28-dic)
+// ---------------------------------------------------------------------
+// *"Juan Antonio está en vacaciones, hoy TODAS las comisiones me caen a mí.
+//  Ya teníamos un botón para FX; me parece más útil ese menú para RVL
+//  también."*
+//
+//  · '' (lo normal): el trader de la fila es el dueño del cliente.
+//  · SAR o JAJ: TODAS las filas de RVL de la planilla salen a ese nombre.
+//  · Solo RVL. *"RVI/RFI siempre es 50% SAR 50% AAR"*: no se tocan. El FX
+//    tiene su propio menú.
+//  · Solo de aquí en adelante: no reescribe planillas ya guardadas.
+//  · Desde 2027 manda el dueño del cliente aunque esté en vacaciones
+//    (PRESU_ANIO_DUENO): el menú queda, pero no aplica a esas fechas.
+//  · No hay MIG: será MMU más adelante, no por ahora.
+// No cambia reportes al cliente, COR, grupo ni categoría: solo a quién se
+// le anota la comisión ejecutada.
+const TRADERS_RVL_PLANILLA = ['SAR','JAJ'];
+function traderRVLPlanilla(){
+  let v = null;
+  try{ v = localStorage.getItem('eqs_trader_rvl'); }catch(e){ v = null; }
+  v = String(v||'').toUpperCase();
+  return TRADERS_RVL_PLANILLA.includes(v) ? v : '';
+}
+function guardarTraderRVL(v){
+  v = String(v||'').toUpperCase();
+  if(!TRADERS_RVL_PLANILLA.includes(v)) v = '';
+  const antes = traderRVLPlanilla();
+  try{ if(v) localStorage.setItem('eqs_trader_rvl', v); else localStorage.removeItem('eqs_trader_rvl'); }catch(e){}
+  pintarTraderRVL();
+  if(v !== antes && typeof avisoExito === 'function'){
+    const noAplica = new Date().getFullYear() >= PRESU_ANIO_DUENO;
+    if(v) avisoExito('RVL a nombre de ' + v,
+      noAplica ? 'Ojo: desde ' + PRESU_ANIO_DUENO + ' manda el dueño del cliente, así que no cambia nada.'
+               : 'Aplica a la Planilla COP que generes desde ahora. Lo ya guardado no cambia. Acuérdate de devolverlo.');
+    else avisoExito('RVL vuelve al dueño del cliente', 'Es lo normal.');
+  }
+}
+function pintarTraderRVL(){
+  const sel = document.getElementById('planillaTraderRVL'), lab = document.getElementById('planillaTraderRVLLabel');
+  if(!sel) return;
+  const v = traderRVLPlanilla(), noAplica = new Date().getFullYear() >= PRESU_ANIO_DUENO;
+  sel.value = v;
+  // Que se VEA cuando no está en lo normal: es fácil dejarlo pegado.
+  const activo = v && !noAplica;
+  sel.style.borderColor = activo ? 'var(--amber,#f59e0b)' : 'var(--border,#232938)';
+  sel.style.color = activo ? 'var(--amber,#f59e0b)' : 'var(--text-1,#e5e7eb)';
+  if(lab){
+    lab.style.color = activo ? 'var(--amber,#f59e0b)' : '';
+    lab.textContent = noAplica ? 'RVL a nombre de (no aplica desde ' + PRESU_ANIO_DUENO + ')' : (activo ? '⚠ RVL a nombre de' : 'RVL a nombre de');
+  }
 }
 
 // PLANILLA COP — una fila por operación del día
@@ -25801,7 +25871,9 @@ function traderPlanillaDe(g, o){
   o = o || {};
   const anio = _anioDeFecha(o.liquidacion) || new Date().getFullYear();
   const deAntes = o.mercado === 'FX' ? (o.trader || traderFXPlanilla()) : (g && g.trader);
-  if(anio < PRESU_ANIO_DUENO) return deAntes;
+  // RVL a nombre de (28-dic): solo las filas marcadas `rvl`, y solo antes
+  // de PRESU_ANIO_DUENO. Si el menú está en lo normal, no hace nada.
+  if(anio < PRESU_ANIO_DUENO) return (o.rvl && traderRVLPlanilla()) || deAntes;
   if(o.mercado === 'FX') return 'JAJ';
   const grupo = String(g && g.grupo || '').toUpperCase().trim();
   if(grupo === 'SKANDIA') return _RX_SKANDIA_OBLIG.test(String(o.fondo||'')) ? 'JAJ' : 'SAR';
@@ -26233,7 +26305,7 @@ function filasPlanillaCOP(){
       agregar({ cliente:r.cliente, account:r.portafolios, fondo:r.portafolios,
         deceval:_decevalDePortafolio(r.cliente, r.portafolios),
         nemo:r.especie, lado:r.lado, cantidad:q, precio:px, bruto:q*px,
-        comision:Number(r.comision), mercado:'ACCIONES',
+        comision:Number(r.comision), mercado:'ACCIONES', rvl:true,
         // Anclada: estos tres números son los del archivo del cliente.
         anclada:true, ivaReportado:r.iva, netoReportado:r.neto,
         liquidacion:parseFechaLocal(hoy),
@@ -26395,7 +26467,7 @@ function filasPlanillaCOP(){
     // entran por la rama de arriba, que pasa `r.portafolios`. No pasan por aca.
     agregar({ cliente:cli, account:'', fondo:t.grupo||cli,
       nemo:esp, lado:t.lado, cantidad:q, precio:px, bruto:q*px,
-      comision:_dc.comMonto, ivaPropio:_dc.ivaMonto, mercado:'ACCIONES',
+      comision:_dc.comMonto, ivaPropio:_dc.ivaMonto, mercado:'ACCIONES', rvl:true,
       liquidacion:parseFechaLocal(hoy), cumplimiento:sumarDiasHabiles(parseFechaLocal(hoy),2,'CO') });
   });
 
@@ -26460,7 +26532,7 @@ function filasPlanillaCOP(){
       nemo: e.nemo || '', cantidad: Number(e.cantidad) || 0,
       precio: 0, bruto: 0,
       comision: Number(e.pyg) || 0, comisionPct: 0, iva: 0, giro: 0,
-      trader: traderPlanillaDe(g, { mercado:'ACCIONES', liquidacion: parseFechaLocal(hoy), fondo:'' }),
+      trader: traderPlanillaDe(g, { mercado:'ACCIONES', rvl:true, liquidacion: parseFechaLocal(hoy), fondo:'' }),
       mercado: 'ACCIONES', categoria: g.categoria,
       liquidacion: parseFechaLocal(hoy), cumplimiento: sumarDiasHabiles(parseFechaLocal(hoy), 2, 'CO'),
       generadoPor: '',
@@ -47388,7 +47460,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-23 21:40 UTC · v477';
+const BUILD_ID = '2026-12-28 18:40 UTC · v478';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
