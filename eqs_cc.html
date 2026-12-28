@@ -33423,7 +33423,7 @@ async function generarReporte(){
     const _porvLoteCom = _conComisionVista(_porvLote, comUnica);
     const nuevas = await registrarLoteRVLConCOR(cliente, loteOps, version, loteDet,
       _porvLoteCom, _porvLoteCom);
-    avisoLoteGenerado(cliente, loteDet, version, nuevas, 'CREDICORPCAPITAL-PORVENIR + Archivo plano');
+    avisoLoteGenerado(cliente, loteDet, version, nuevas, 'CREDICORP-PORVENIR + Archivo plano');
     renderFidessaTradesPanel();
   } else if(formato === 'horz'){
     // Una fila por LÍNEA DE FIDESSA TRADES, no por folio: el cliente no arquea
@@ -36170,7 +36170,10 @@ async function generarReportePorvenir(cliente, loteDet, opciones){
     [...PORVENIR_TRADERS.FPO, ...PORVENIR_TRADERS.FPV].forEach((v,i)=> wp.getCell(3+i,13).value = v);
     autofitColumnas(wp);
 
-    await bajar(wb, `CREDICORPCAPITAL-PORVENIR${suf}.xlsx`);
+    // EL NOMBRE LLEVA LA FECHA (Sergio, 28-dic): *"Guarda el archivo como
+    // CREDICORP-PORVENIR + yyyymmdd."* Sin fecha, el de hoy pisaba al de ayer
+    // en la carpeta. El contenido no cambia.
+    await bajar(wb, `CREDICORP-PORVENIR_${fechaSlug}${suf}.xlsx`);
   }
 
   // ---------- 2) Archivo plano ----------
@@ -47511,7 +47514,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-28 21:22 UTC · v480';
+const BUILD_ID = '2026-12-28 21:30 UTC · v481';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
