@@ -983,16 +983,20 @@
                  código. El comentario de allá decía "salvo que esté de
                  vacaciones", y el día que pasó no había forma de cambiarlo
                  sin editar y desplegar (Sergio, 16-oct). -->
-            <label class="field-note" style="font-size:11px;" for="planillaTraderFX"
-                   title="A nombre de quién sale el FX en la planilla. Lo normal es JAJ.">FX a nombre de</label>
+            <label class="field-note" style="font-size:11px;" for="planillaTraderFX" id="planillaTraderFXLabel"
+                   title="A nombre de quién sale el FX en la planilla. Lo normal es el dueño del cliente, que en FX es JAJ.">FX a nombre de</label>
             <select id="planillaTraderFX" onchange="guardarTraderFX(this.value)"
                     title="A nombre de quién sale el FX en la planilla. Se guarda en este navegador."
                     style="font-size:12px;padding:5px 9px;
                            background:var(--bg-2,#161b26);color:var(--text-1,#e5e7eb);
                            border:1px solid var(--border,#232938);border-radius:6px;">
-              <option value="JAJ">JAJ</option>
+              <!-- Mismas opciones y orden que "RVL a nombre de" (Sergio, 28-dic).
+                   En FX el dueño del cliente SIEMPRE es JAJ ("FX es 100% de
+                   Juan Antonio"), así que "Dueño del cliente" y "JAJ" hacen lo
+                   mismo. Sin MIG. -->
+              <option value="">Dueño del cliente</option>
               <option value="SAR">SAR</option>
-              <option value="MIG">MIG</option>
+              <option value="JAJ">JAJ</option>
             </select>
             <!-- RVL A NOMBRE DE (Sergio, 28-dic). El trader de una fila de RVL
                  era SIEMPRE el dueño del cliente. Con JAJ en vacaciones, lo
@@ -24961,7 +24965,18 @@ function traderFXPlanilla(){
   let v = null;
   try{ v = localStorage.getItem('eqs_trader_fx'); }catch(e){ v = null; }
   v = String(v||'').toUpperCase();
-  return TRADERS_FX_PLANILLA.includes(v) ? v : 'JAJ';
+  return TRADERS_FX_MENU.includes(v) ? v : 'JAJ';
+}
+// LO QUE SE ESCOGIÓ EN EL MENÚ, que no es lo mismo que el trader que resulta:
+// '' es "Dueño del cliente" y resulta en JAJ. Solo sirve para pintar el menú.
+// TRADERS_FX_PLANILLA (con MIG) sigue siendo la lista del modal de Corregir
+// de cada operación: esa no se toca.
+const TRADERS_FX_MENU = ['SAR','JAJ'];
+function _traderFXEscogido(){
+  let v = null;
+  try{ v = localStorage.getItem('eqs_trader_fx'); }catch(e){ v = null; }
+  v = String(v||'').toUpperCase();
+  return TRADERS_FX_MENU.includes(v) ? v : '';
 }
 
 // Mover el selector ESCRIBE el trader en las operaciones de FX del día.
@@ -24978,11 +24993,14 @@ function traderFXPlanilla(){
 // obligar a corregirlas una por una (Sergio, 16-oct).
 async function guardarTraderFX(v){
   v = String(v||'').toUpperCase();
-  if(!TRADERS_FX_PLANILLA.includes(v)) v = 'JAJ';
+  // "Dueño del cliente" ('') es JAJ: en FX el dueño siempre es él. Se guarda
+  // lo ESCOGIDO para que el menú muestre lo que se escogió; de aquí para
+  // abajo `v` es el trader que resulta, igual que siempre.
+  const escogido = TRADERS_FX_MENU.includes(v) ? v : '';
+  v = escogido || 'JAJ';
   const antes = traderFXPlanilla();
-  try{ localStorage.setItem('eqs_trader_fx', v); }catch(e){}
-  const sel = document.getElementById('planillaTraderFX');
-  if(sel) sel.value = v;
+  try{ if(escogido) localStorage.setItem('eqs_trader_fx', escogido); else localStorage.removeItem('eqs_trader_fx'); }catch(e){}
+  pintarTraderFX();
 
   // Las de HOY que no están ya a ese nombre. Las de días anteriores no se
   // tocan: lo de ayer ya se reportó y se cuadró.
@@ -25034,8 +25052,15 @@ async function guardarTraderFX(v){
 }
 
 function pintarTraderFX(){
-  const sel = document.getElementById('planillaTraderFX');
-  if(sel) sel.value = traderFXPlanilla();
+  const sel = document.getElementById('planillaTraderFX'), lab = document.getElementById('planillaTraderFXLabel');
+  if(sel){
+    sel.value = _traderFXEscogido();
+    // Igual que el de RVL: que se VEA cuando el FX no va a nombre del dueño.
+    const activo = traderFXPlanilla() !== 'JAJ';
+    sel.style.borderColor = activo ? 'var(--amber,#f59e0b)' : 'var(--border,#232938)';
+    sel.style.color = activo ? 'var(--amber,#f59e0b)' : 'var(--text-1,#e5e7eb)';
+    if(lab){ lab.style.color = activo ? 'var(--amber,#f59e0b)' : ''; lab.textContent = activo ? '⚠ FX a nombre de' : 'FX a nombre de'; }
+  }
   pintarTraderRVL();
 }
 
@@ -47460,7 +47485,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-28 18:40 UTC · v478';
+const BUILD_ID = '2026-12-28 18:55 UTC · v479';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
