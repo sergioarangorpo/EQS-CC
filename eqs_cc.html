@@ -9500,6 +9500,17 @@ function comisionFolioPct(cliente, f){
   // (Sergio, 18-ago). Antes había un `if` que mandaba esas dos especies a
   // pantalla para todos y COLFONDOS salía en 0,08%.
   if(marca !== 'bloque') return comisionPantallaPct();
+  // LA TARIFA ESCRITA A MANO MANDA SOBRE LA TABLA (Sergio, 28-dic)
+  // -------------------------------------------------------------------
+  // *"Las PEI las puse todas con 0,13% en bloque, porque a Porvenir toca
+  //  promediar la comisión; en la confirmación volvió a 0,15%, como si el
+  //  bloque fuera estricto 0,15%."* PORVENIR, PROTECCIÓN y COLFONDOS tienen
+  // tarifa por especie y la rama de abajo la aplicaba SIEMPRE, sin mirar lo
+  // que se marcó en el folio. Ahora, si la comisión de cruce se escribió a
+  // mano ("Otro (escribir)..."), esa es la del folio. Las opciones fijas del
+  // menú (0,08 … 0,20) siguen pasando por la tabla, que es lo que mantiene a
+  // ECOPETROL y PFCIBEST en 0,08% aunque el menú esté en 0,15%.
+  if(_comBloqueEsManual(f)) return Number(f.comBloquePct);
   // Bloque: si el cliente tiene tarifa variable por especie, esa manda.
   const c = GRUPO_COMISIONES_DB.find(x => x.grupo===cliente || x.book===cliente);
   if(c && c.variable && c.bloque){
@@ -28415,6 +28426,9 @@ function toggleMarca(id){
   // a 0,15% y spreads a 0,10%, el último valor del selector se aplicaba a
   // todos. Ahora cada folio se queda con la que tenía cuando se marcó.
   f.comBloquePct = f.marca==='bloque' ? comisionCrucePct() : null;
+  // Si el menú está en "Otro", la tarifa la escribió Sergio: se anota para
+  // que mande sobre la tabla por especie (28-dic).
+  f.comBloqueManual = f.marca==='bloque' && (document.getElementById('comisionCruceSel')||{}).value === 'otro';
   // LAS FRACCIONES HERMANAS VAN CON ELLA (Sergio, 03-dic). Un Composite deja
   // el bloque registrado de una vez en varios portafolios: el mismo folio, en
   // varias fracciones. Si una es bloque, las demás también; buscarlas una por
@@ -28427,6 +28441,7 @@ function toggleMarca(id){
     if(h.marca === f.marca) return;
     h.marca = f.marca;
     h.comBloquePct = f.comBloquePct;
+    h.comBloqueManual = f.comBloqueManual;
     cambiadas++;
   });
   if(cambiadas){
@@ -31796,6 +31811,17 @@ function onCambioComisionSel(tipo){
   recalcularTodo();
 }
 
+// ¿La comisión de bloque de este folio se escribió a mano? Sí, si se marcó
+// con el menú en "Otro", o si su valor no es ninguna de las opciones fijas
+// (cubre los folios marcados antes de que existiera la marca `comBloqueManual`).
+function _comBloqueEsManual(f){
+  if(!f || f.marca !== 'bloque' || f.comBloquePct == null || !(Number(f.comBloquePct) > 0)) return false;
+  if(f.comBloqueManual) return true;
+  const sel = document.getElementById('comisionCruceSel');
+  if(!sel) return false;
+  const fijas = [...sel.options].map(o=>Number(o.value)).filter(v=>v > 0).map(v=>Math.round(v*1e6));
+  return !fijas.includes(Math.round(Number(f.comBloquePct)/100*1e6));
+}
 function leerComisionSeleccionada(tipo){
   const sel = document.getElementById(`comision${tipo}Sel`);
   if(sel.value === 'otro'){
@@ -47485,7 +47511,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-28 18:55 UTC · v479';
+const BUILD_ID = '2026-12-28 21:22 UTC · v480';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
