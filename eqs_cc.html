@@ -14872,6 +14872,15 @@ function _wmcoAnotarAjuste(op, usdAntes, tasaAntes, motivo){
   usdAntes = Number(usdAntes) || 0; tasaAntes = Number(tasaAntes) || 0;
   if(Math.abs(usdAhora - usdAntes) < 0.005 && Math.abs(tasaAhora - tasaAntes) < 1e-9) return false;
   op.params = op.params || {};
+  // CORREGIR LA TASA NO ES UN AJUSTE (Sergio, 29-dic). El WMCO de HSBC se
+  // registró a las 10:54 con 3.500, una tasa provisional porque la del cierre
+  // aún no se conoce, y Miguel la corrigió a mano a la real (3.428,25) sin
+  // tocar los USD 96.000. El cuadro mostró un "ajuste" de −$6.888.000 que no
+  // existe: nada de lo cerrado con el cliente cambió. Un ajuste es que cambie
+  // el USD (cruce, tasa final con giro fijo, o a mano). Si a mano solo cambia
+  // la tasa y la operación no traía ajuste, no se anota nada: la tasa
+  // corregida pasa a ser la de partida.
+  if(motivo === 'edición manual' && Math.abs(usdAhora - usdAntes) < 0.005 && !op.params.wmcoAjuste) return false;
   const a = op.params.wmcoAjuste || (op.params.wmcoAjuste = { usdInicial: usdAntes, tasaInicial: tasaAntes, motivos: [] });
   a.usdFinal = usdAhora; a.tasaFinal = tasaAhora;
   if(motivo && !a.motivos.includes(motivo)) a.motivos.push(motivo);
@@ -14889,7 +14898,10 @@ function _wmcoAjustesDelDia(){
              lado: o.side === 'BUY' ? 'Compra' : 'Venta', usd0, t0, usd1, t1,
              difUsd: redondear(usd1 - usd0, 2), difCop: redondear(usd1 * t1 - usd0 * t0, 2),
              motivos: (a.motivos||[]).join(' + '), hora: a.hora || '' };
-  }).filter(f => Math.abs(f.difUsd) >= 0.005 || Math.abs(f.difCop) >= 0.5);
+  }).filter(f => Math.abs(f.difUsd) >= 0.005 || Math.abs(f.difCop) >= 0.5)
+    // Lo que quedó anotado ANTES de la regla de arriba: mismo USD y el único
+    // motivo fue una edición manual. Es una corrección de tasa, no un ajuste.
+    .filter(f => !(Math.abs(f.difUsd) < 0.005 && f.motivos === 'edición manual'));
 }
 function _wmcoAjustesTotales(F){
   const s = (lado, k) => redondear(F.filter(f=>f.lado===lado).reduce((t,f)=>t+f[k],0), 2);
@@ -17393,16 +17405,32 @@ function procesarFidessa(){
       const n = String(t.notes||'').trim();
       return n === acc || (/^\d+$/.test(n) && E.some(e=>_instrDe(e) === n));
     });
+    // LA ORDEN QUE TODAVÍA NO VIENE EN TRADES (Sergio, 29-dic). Tres órdenes
+    // de PFCIBEST a OBL-CONSER: dos ya completas (mismo número) y una
+    // trabajando (otro número). El archivo de Trades traía las dos completas
+    // y NO la que estaba trabajando, pero sus folios sí venían, con su Parent
+    // Order ID. Esa orden se arma con sus folios: cantidad = la suma, lado y
+    // precio promedio de ahí. Si no, sus folios quedaban sin número.
+    const _deFolios = {};
+    (typeof _fidessaFoliosRaw !== 'undefined' && _fidessaFoliosRaw ? _fidessaFoliosRaw : []).forEach(f=>{
+      const oid = String(f.parentOrderId||'').trim();
+      if(!oid || (_fidessaTradesRaw && _fidessaTradesRaw[oid])) return;
+      if(String(f.notes||'').trim() !== acc || nemoCanonico(f.instrument,'fidessa') !== esp) return;
+      const o = _deFolios[oid] = _deFolios[oid] || { qtyDone:0, _v:0, lado: String(f.side||'').toUpperCase().startsWith('S') ? 'Venta' : 'Compra' };
+      o.qtyDone += Number(f.cantidad)||0; o._v += (Number(f.cantidad)||0) * (Number(f.precio)||0);
+    });
+    Object.keys(_deFolios).forEach(oid=>{ const o = _deFolios[oid]; o.avgPx = o.qtyDone ? o._v / o.qtyDone : 0; T.push(oid); });
+    const _ord = oid => (_fidessaTradesRaw && _fidessaTradesRaw[oid]) || _deFolios[oid];
     const libreE = new Set(E), libreT = new Set(T);
     const casar = (oid, e)=>{ _emsxProtDeOrden[oid] = e; libreE.delete(e); libreT.delete(oid); };
-    const q = oid => Number(_fidessaTradesRaw[oid].qtyDone)||0, px = oid => Number(_fidessaTradesRaw[oid].avgPx)||0;
-    const lado = oid => _fidessaTradesRaw[oid].lado;
+    const q = oid => Number(_ord(oid).qtyDone)||0, px = oid => Number(_ord(oid).avgPx)||0;
+    const lado = oid => _ord(oid).lado;
     const mismoPx = (a, b) => a > 0 && b > 0 && Math.abs(a - b) <= 0.0001 * Math.max(a, b);
     // 0) a mano, y el Notes que ya es el número
     T.forEach(oid=>{
       const man = [...libreE].find(e => typeof _vinculosEmsxFidessa !== 'undefined' && _vinculosEmsxFidessa[e.id] === oid);
       if(man) return casar(oid, man);
-      const n = String(_fidessaTradesRaw[oid].notes||'').trim();
+      const n = String(_ord(oid).notes||'').trim();
       if(/^\d+$/.test(n)){ const e = [...libreE].find(x=>_instrDe(x) === n); if(e) casar(oid, e); }
     });
     // 1) lado + cantidad total, únicos por los dos lados
@@ -47519,7 +47547,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-29 17:55 UTC · v482';
+const BUILD_ID = '2026-12-29 20:55 UTC · v483';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
