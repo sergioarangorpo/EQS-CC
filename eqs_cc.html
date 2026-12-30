@@ -19483,6 +19483,37 @@ async function _ultimaFechaAntesDe(limiteISO){
   return (r && r.length) ? String(r[0].fecha) : null;
 }
 
+// LA BASE DEL YTD ES EL ÚLTIMO CIERRE DEL AÑO PASADO (Sergio, 30-dic).
+// ---------------------------------------------------------------------
+// Estaba fija en la tabla del código: los cierres de DICIEMBRE DE 2025. El 4
+// de enero de 2027 el informe que leen los clientes habría mostrado como
+// "YTD" el retorno de dos años: Ecopetrol +11,8% el primer día hábil.
+//
+// Se toma de `cierres_mercado`: de diciembre del año pasado, el último cierre
+// guardado de CADA especie (la que no operó el último día usa su último
+// precio de diciembre). Si no hay nada guardado de ese diciembre —es el caso
+// de 2026, la tabla arranca en agosto— no se toca: sigue la tabla fija, que
+// para 2026 es la correcta.
+let _baseYTD = { fecha:null, especies:0 };
+async function _cargarBaseYTD(anio){
+  const filas = await supaFetchTodo('cierres_mercado',
+    `fecha=gte.${anio-1}-12-01&fecha=lt.${anio}-01-01&select=fecha,nemo,ultimo&order=fecha.asc`);
+  const m = {}; let ult = null;
+  (filas||[]).forEach(f=>{ const v = Number(f.ultimo)||0; if(v > 0){ m[f.nemo] = v; ult = String(f.fecha).slice(0,10); } });
+  const n = Object.keys(m).length;
+  if(!n){
+    if(anio > 2026) console.warn(`Informe diario: no hay cierres de diciembre de ${anio-1} guardados; el YTD usa la tabla fija y está MAL.`);
+    return 0;
+  }
+  // Fuera la tabla vieja: una especie sin cierre del año pasado queda SIN
+  // YTD, que es mejor que mostrarle uno medido contra otro año.
+  Object.keys(_CIERRE_YTD).forEach(k => { delete _CIERRE_YTD[k]; });
+  Object.keys(m).forEach(k => { _CIERRE_YTD[k] = m[k]; });
+  _baseYTD = { fecha: ult, especies: n };
+  console.log(`Informe diario: base del YTD = cierres de diciembre de ${anio-1} (último ${ult}, ${n} especies)`);
+  return n;
+}
+
 async function cargarCierreAnterior(){
   try{
     const fUlt = await _ultimaFechaAntesDe(_hoyISO());
@@ -19515,6 +19546,7 @@ async function cargarCierreAnterior(){
       console.warn('Informe diario: no hay cierre del mes pasado guardado; ' +
                    'el MTD usa la tabla fija y puede estar desactualizado.');
     }
+    await _cargarBaseYTD(hoy.getFullYear());
   }catch(e){
     console.warn('No se pudo cargar cierres_mercado (¿falta crear la tabla?):', e.message);
   }
@@ -34653,11 +34685,20 @@ function autofitColumnasRango(ws, filaIni, filaFin, columnas, {min=8, max=52, pa
   });
 }
 
-function folioProteccion(tcn){
+// EL FOLIO LLEVA EL AÑO DE LA OPERACIÓN (Sergio, 30-dic: *"el folio sí va
+// con el año"*). El prefijo estaba fijo en '0292026-0100': el 4 de enero el
+// archivo habría salido con 2026 y no calzaba con el de Protección. Con una
+// fecha de 2026 —o sin fecha, en 2026— sale byte a byte igual que antes.
+function _proteccionFolioPrefijo(fecha){
+  let anio = (typeof _anioDeFecha === 'function') ? _anioDeFecha(fecha) : 0;
+  if(!anio) anio = new Date().getFullYear();
+  return PROTECCION_FOLIO_PREFIJO.replace(/^(\d{3})\d{4}/, '$1' + anio);
+}
+function folioProteccion(tcn, fecha){
   // FOLIO = TCN COMPLETO a 6 digitos. Nunca restar offset.
   const s = String(tcn == null ? '' : tcn).trim();
   if(!/^\d+$/.test(s)) return s;
-  return PROTECCION_FOLIO_PREFIJO + s.padStart(6, '0');
+  return _proteccionFolioPrefijo(fecha) + s.padStart(6, '0');
 }
 
 // Registra en el módulo Reportes lo que acaba de generar el camino viejo
@@ -35297,7 +35338,7 @@ async function generarReporteProteccion(cliente, loteDet){
       f.fraccion || 1,
       soloFecha(fechaReg),
       soloFecha(_fechaCumDeFila(f, fechaCum)),
-      folioProteccion(tcn),
+      folioProteccion(tcn, fechaReg),
       f.especie,
       f.lado,
       f.cantidad,
@@ -47694,7 +47735,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-30 15:39 UTC · v484';
+const BUILD_ID = '2026-12-30 18:57 UTC · v485';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
