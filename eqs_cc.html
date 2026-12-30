@@ -22756,7 +22756,8 @@ async function cargarConfirmacionesArchivos(files){
     }catch(e){ errores.push(`${f.name}: ${e.message}`); }
   }
   renderConfBrokerRVI();
-  const res = compararConfirmacionesBroker();
+  let res = compararConfirmacionesBroker();
+  try{ res = await _confResolverLineas(res); }catch(e){ console.warn('Líneas broker vs planilla:', e && e.message); }
   let msg = `Confirmaciones cargadas: ${_confBroker.length} operación(es) de ${[...new Set(_confBroker.map(x=>x.archivo))].length} archivo(s).\n\n`;
   // "TODO CUADRA" SOLO SI TODOS LOS BROKERS TIENEN CONFIRMACIÓN LEÍDA (09-dic):
   // con el PDF de Tradition sin leer, el aviso dijo "todo cuadra" porque solo
@@ -22767,6 +22768,73 @@ async function cargarConfirmacionesArchivos(files){
          : '✓ Todo cuadra al centavo contra la planilla: todos los brokers comparados.';
   if(errores.length) msg += '\n\nArchivos con problema:\n' + errores.map(e=>'• ' + e).join('\n');
   alert(msg);
+}
+
+// ---------------------------------------------------------------------
+// EL BROKER Y LA PLANILLA CON LAS MISMAS LÍNEAS (Sergio, 30-dic)
+// ---------------------------------------------------------------------
+// *"Si la app ve ese error debe sacar mensaje de alerta... la app tiene 3
+//  líneas, el broker 1 sola, ¿quieres unificar igual que la orden del
+//  broker? Si es sí, unificas; si es no es porque es error del broker y
+//  tenemos que ir a avisar para que ellos corrijan y envíen de nuevo."*
+//
+// SÍ  = nuestra pata deja de partirse como el cliente (se le quita el espejo
+//       a esas operaciones) y sale en una línea. Las del cliente no se tocan.
+// NO  = queda marcado como error del broker hasta que llegue la confirmación
+//       corregida. Sigue en rojo: no se da por cuadrado.
+function _confErrBrkLlave(){ return 'eqs_conf_error_broker_' + ((typeof _hoyISO === 'function') ? _hoyISO() : ''); }
+function _confErrBrkLeer(){
+  try{ return JSON.parse(localStorage.getItem(_confErrBrkLlave()) || '[]') || []; }catch(e){ return []; }
+}
+function _confEsErrorBroker(clave){ return _confErrBrkLeer().indexOf(clave) >= 0; }
+function _confMarcarErrorBroker(clave, si){
+  const l = _confErrBrkLeer().filter(k => k !== clave);
+  if(si) l.push(clave);
+  try{ localStorage.setItem(_confErrBrkLlave(), JSON.stringify(l)); }catch(e){}
+}
+// Las operaciones de hoy que arman esa pata: misma especie, mismo lado y con espejo.
+function _confOpsDeLinea(l){
+  if(typeof historial === 'undefined') return [];
+  const up = t => String(t||'').toUpperCase();
+  return historial.filter(h=>{
+    if(!h || h.esError || !h.espejo) return false;
+    const lado = up(h.side) === 'SELL' ? 'VENTA' : 'COMPRA';
+    if(lado !== l.lado) return false;
+    const okEsp = (l.isin && up(h.isin) === up(l.isin)) || (l.sym && up(h.symbol) === up(l.sym));
+    if(!okEsp) return false;
+    const pt = Array.isArray(h.patas) ? h.patas : [];
+    const brks = pt.length ? pt.map(p => up(p.broker) || 'CCSI') : [up(h.broker) || 'CCSI'];
+    return !l.broker || brks.some(b => _confMismoBroker(l.broker, b));
+  });
+}
+async function _confUnificarComoBroker(l){
+  const ops = _confOpsDeLinea(l);
+  if(!ops.length) return 0;
+  ops.forEach(h => { h.espejo = false; });
+  try{ if(typeof guardarHistoricoRVI === 'function') await guardarHistoricoRVI(); }
+  catch(e){ console.warn('No se pudo guardar la unificación:', e && e.message); }
+  _confMarcarErrorBroker(l.clave, false);
+  return ops.length;
+}
+// Pregunta, una por una, las líneas que no calzan y todavía no tienen decisión.
+async function _confResolverLineas(res, tambienMarcadas){
+  const pend = ((res && res.lineas) || []).filter(l => l.unificable && (tambienMarcadas || !l.errorBroker) && _confOpsDeLinea(l).length);
+  if(!pend.length) return res;
+  const n = v => Number(v||0).toLocaleString('es-CO');
+  for(const l of pend){
+    const si = confirm(
+      `⚠ ERROR EN EL LADO DE ${String(l.broker || 'EL BROKER').toUpperCase()}\n\n` +
+      `${l.sym || l.isin} ${l.lado === 'COMPRA' ? 'compra' : 'venta'} ${n(l.total)}:\n` +
+      `   · el broker confirma 1 sola línea\n` +
+      `   · la planilla tiene ${l.plan.length}: ${l.plan.map(n).join(' / ')}\n\n` +
+      `¿Unificar igual que la orden del broker?\n\n` +
+      `Aceptar = SÍ: nuestra pata queda en una línea, como el broker. Las del cliente no se tocan.\n` +
+      `Cancelar = NO: es error del broker. Hay que avisarles para que corrijan y envíen de nuevo.`);
+    if(si) await _confUnificarComoBroker(l);
+    else _confMarcarErrorBroker(l.clave, true);
+  }
+  if(typeof renderConfBrokerRVI === 'function') renderConfBrokerRVI();
+  return compararConfirmacionesBroker();
 }
 
 // Filas de NUESTRA pata en la planilla (no las del cliente ni errores).
@@ -22790,6 +22858,7 @@ function compararConfirmacionesBroker(filasPlanilla){
   }
   const nuestras = _confFilasNuestras(filas);
   const dif = [];
+  const lineas = [];   // especie+lado donde el broker y la planilla NO traen las mismas líneas
   const isinDe = f => String(f['ISIN']||'').toUpperCase();
   const claveConf = c => (c.isin || '') + '|' + (c.cusip || '') + '|' + c.sym + '|' + c.lado;
   const casa = (c, f) => {
@@ -22822,6 +22891,21 @@ function compararConfirmacionesBroker(filasPlanilla){
       const libres = fs.slice();
       cs.forEach(c => { const k = libres.findIndex(f => Math.abs((Number(f['VLR/NM'])||0) - c.qty) < 1e-6); pares.push([c, libres.splice(k,1)[0]]); });
     } else {
+      // LAS MISMAS LÍNEAS QUE EL BROKER, SIEMPRE (Sergio, 30-dic).
+      // Protección XLK, 29-dic: Tradition confirmó UNA línea de 35.608 y la
+      // planilla llevaba TRES (el espejo del cliente). Como el total daba
+      // igual, esto decía "todo cuadra" y el BO recibió instrucciones que no
+      // machaban con el broker. El total igual NO basta: se cumple línea a línea.
+      const _qs = a => a.slice().sort(porQ).map(q => q.toLocaleString('es-CO')).join(' / ');
+      const _clv = claveConf(c0) + '|' + String(c0.broker||'').toUpperCase();
+      const _l = { clave:_clv, broker:c0.broker || '', sym:c0.sym || '', isin:c0.isin || '', lado:c0.lado,
+                   total:qC, conf: cs.map(c=>c.qty), plan: fs.map(f=>Number(f['VLR/NM'])||0),
+                   unificable: cs.length === 1 && fs.length > 1,
+                   errorBroker: _confEsErrorBroker(_clv) };
+      lineas.push(_l);
+      dif.push(`${nom}: el broker confirma ${cs.length} línea(s) (${_qs(_l.conf)}) y la planilla tiene ${fs.length} (${_qs(_l.plan)}). ` +
+               (_l.errorBroker ? `MARCADO COMO ERROR DEL BROKER: pedir a ${c0.broker || 'el broker'} que corrija y reenvíe la confirmación.`
+                               : 'Tienen que quedar iguales para machar el cumplimiento.'));
       const suma = (arr, g) => arr.reduce((a,x)=>a + (Number(g(x))||0), 0);
       pares.push([{ qty:qC, px: suma(cs, c=>c.qty*c.px)/qC, gross: suma(cs,c=>c.gross), com: suma(cs,c=>c.com), fees: suma(cs,c=>c.fees), net: suma(cs,c=>c.net), sd: c0.sd, _tot:true },
                   { 'VLR/NM': qP, 'PL': suma(fs, f=>(Number(f['VLR/NM'])||0)*(Number(f['PL'])||0))/qP,
@@ -22852,7 +22936,7 @@ function compararConfirmacionesBroker(filasPlanilla){
   // Brokers de la planilla sin confirmación cargada.
   const sinConf = [...new Set(nuestras.map(f=>String(f['CLIENTE']||'').toUpperCase()))]
     .filter(b => !brokersCargados.some(c => _confMismoBroker(c, b)));
-  return { dif, sinConf, nConf: _confBroker.length };
+  return { dif, sinConf, nConf: _confBroker.length, lineas };
 }
 
 function renderConfBrokerRVI(){
@@ -22867,8 +22951,9 @@ function renderConfBrokerRVI(){
     `border-radius:4px;padding:2px 6px;font-size:10px;font-weight:700;letter-spacing:.3px;white-space:nowrap;" ` +
     `title="Clic para ver el detalle">${txt}</span>`;
 }
-function verConfBrokerRVI(){
-  const r = compararConfirmacionesBroker();
+async function verConfBrokerRVI(){
+  let r = compararConfirmacionesBroker();
+  try{ r = await _confResolverLineas(r, true); }catch(e){ console.warn('Líneas broker vs planilla:', e && e.message); }
   alert((r.dif.length ? `⚠ ${r.dif.length} diferencia(s) contra los brokers:\n\n` + r.dif.map(d=>'• ' + d).join('\n')
                       : r.sinConf.length ? '✓ Cuadra al centavo lo comparado (no todos los brokers).'
                       : '✓ La planilla cuadra al centavo contra todos los brokers.') +
@@ -28019,6 +28104,54 @@ function _lineaReporteFX(op){
   };
 }
 
+// Líneas que YA están registradas hoy y vuelven con algo distinto.
+function _regCambios(vieja, nueva){
+  const num = (x, y, tol) => {
+    if(x == null && y == null) return false;
+    if(x == null || y == null) return true;
+    return Math.abs(Number(x) - Number(y)) > tol;
+  };
+  const c = {};
+  if(num(vieja.precio, nueva.precio, 1e-6)) c.precio = nueva.precio;
+  if(num(vieja.comision, nueva.comision, 0.005)) c.comision = nueva.comision;
+  // Un null nuevo no borra un valor que ya estaba: null es "no se sabe".
+  if(nueva.iva  != null && num(vieja.iva,  nueva.iva,  0.005)) c.iva  = nueva.iva;
+  if(nueva.neto != null && num(vieja.neto, nueva.neto, 0.005)) c.neto = nueva.neto;
+  const cv = String(vieja.cumplimiento || '').slice(0,10), cn = String(nueva.cumplimiento || '').slice(0,10);
+  if(cn && cn !== cv) c.cumplimiento = cn;
+  return c;
+}
+async function _regActualizarCorregidas(modulo, cliente, filas){
+  if(!filas || !filas.length) return 0;
+  const hoy = filas[0].fecha;
+  const ya = await supaFetch('reportes_generados',
+    `fecha=eq.${hoy}&modulo=eq.${encodeURIComponent(modulo)}&cliente=eq.${encodeURIComponent(cliente)}&limit=5000`);
+  if(!Array.isArray(ya) || !ya.length) return 0;
+  const porLlave = {};
+  ya.forEach(r => { porLlave[String(r.parent_order_id)] = r; });
+  let n = 0;
+  for(const f of filas){
+    const v = porLlave[f.parent_order_id];
+    if(!v) continue;
+    if(Math.abs((Number(v.cantidad)||0) - (Number(f.cantidad)||0)) > 1e-6) continue;
+    const cambios = _regCambios(v, f);
+    if(!Object.keys(cambios).length) continue;
+    cambios.version = f.version; cambios.generado_en = f.generado_en;
+    const res = await fetch(`${SUPA_URL}/rest/v1/reportes_generados?fecha=eq.${hoy}&modulo=eq.${encodeURIComponent(modulo)}` +
+      `&cliente=eq.${encodeURIComponent(cliente)}&parent_order_id=eq.${encodeURIComponent(f.parent_order_id)}`,
+      { method:'PATCH', headers:{ 'apikey':SUPA_KEY, 'Authorization':`Bearer ${SUPA_KEY}`,
+                                  'Content-Type':'application/json', 'Prefer':'return=minimal' },
+        body: JSON.stringify(cambios) });
+    if(!res.ok){ console.warn('reportes_generados: no se actualizó ' + f.parent_order_id + ' (HTTP ' + res.status + ')'); continue; }
+    n++;
+    // En memoria: la versión vieja de esa línea sale; la nueva entra abajo.
+    _reportesGenerados = (_reportesGenerados || []).filter(r => !(r.modulo === modulo && r.cliente === cliente &&
+      String(r.fecha).slice(0,10) === hoy && String(r.parent_order_id) === f.parent_order_id));
+  }
+  if(n) console.log(`reportes_generados: ${n} línea(s) de ${cliente} actualizada(s) por corrección.`);
+  return n;
+}
+
 async function registrarReporte(modulo, cliente, lineas, version){
   // En RVL el Parent Order ID identifica la línea y no se repite, así que se
   // descartan las ya registradas. En RVI, en cambio, una misma línea repartida
@@ -28061,6 +28194,20 @@ async function registrarReporte(modulo, cliente, lineas, version){
     cumplimiento: l.cumplimiento || null,
     version, generado_en: new Date().toISOString(),
   }));
+  // UNA CORRECCIÓN DE LA MISMA LÍNEA SÍ SE GUARDA (Sergio, 30-dic).
+  // ---------------------------------------------------------------------
+  // El insert de abajo IGNORA lo que ya existe con la misma llave. Porvenir
+  // (28-dic): las PEI se reportaron a 0,15%, se corrigió a 0,13% y se volvió a
+  // generar; el archivo y el COR salieron bien y ESTE registro se quedó con la
+  // primera versión. La Planilla COP y el arqueo de bolsa leen de aquí, así
+  // que cargaron $153.965 de más. Igual Colfondos el 29-dic con el
+  // cumplimiento del 31.
+  //
+  // Solo se actualiza cuando es la MISMA línea: misma llave y MISMA cantidad.
+  // Con otra cantidad no se adivina si es corrección u otra orden: queda como
+  // estaba. Si la consulta o el PATCH fallan, sigue el camino de siempre.
+  try{ await _regActualizarCorregidas(modulo, cliente, filas); }
+  catch(e){ console.warn('No se pudo actualizar la corrección en reportes_generados:', e && e.message); }
   try{
     // LA COLUMNA PUEDE NO EXISTIR TODAVÍA, Y EL REGISTRO NO PUEDE CAERSE POR
     // ESO (Sergio, 09-nov). `cumplimiento` se agrega con un SQL aparte; hasta
@@ -47547,7 +47694,7 @@ async function descargarEjecucionXLSX(){
   await entregarArchivoInterno(`EJECUCION_PRESUPUESTAL_${slug}.xlsx`, await wb.xlsx.writeBuffer());
 }
 
-const BUILD_ID = '2026-12-29 20:55 UTC · v483';
+const BUILD_ID = '2026-12-30 15:39 UTC · v484';
 try{
   const el = document.getElementById('buildStamp');
   if(el) el.textContent = 'build ' + BUILD_ID;
